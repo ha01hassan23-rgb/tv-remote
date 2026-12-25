@@ -141,6 +141,7 @@ jobs:
                   (byte)0x95,0x01,(byte)0x75,0x05,(byte)0x81,0x01,
                   (byte)0x05,0x01,(byte)0x09,0x30,(byte)0x09,0x31,(byte)0x09,0x38,
                   (byte)0x15,(byte)0x81,(byte)0x25,0x7F,(byte)0x75,0x08,(byte)0x95,0x03,(byte)0x81,0x06,
+                  0x05,0x0C,0x0A,0x38,0x02,(byte)0x15,(byte)0x81,0x25,0x7F,0x75,0x08,(byte)0x95,0x01,(byte)0x81,0x06,
                   (byte)0xC0,(byte)0xC0,
                   // Consumer control (Report 3)
                   0x05,0x0C,0x09,0x01,(byte)0xA1,0x01,(byte)0x85,0x03,
@@ -271,7 +272,7 @@ jobs:
               // ---- mouse ----
               private void sendMouse(byte buttons, byte dx, byte dy, byte wheel) {
                   if (hidDevice == null || hostDevice == null) return;
-                  try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{buttons, dx, dy, wheel}); } catch (SecurityException ignored) {}
+                  try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{buttons, dx, dy, wheel, 0}); } catch (SecurityException ignored) {}
               }
               private void sendMouseMove(float dx, float dy) {
                   int ix = Math.round(dx), iy = Math.round(dy);
@@ -419,6 +420,13 @@ jobs:
               flex(c, area);
               setupTouchpad(pad);
               setupScroll(scroll);
+                  TextView side = new TextView(this);
+                  side.setText("◀   تمرير جانبي   ▶");
+                  side.setGravity(android.view.Gravity.CENTER);
+                  side.setTextColor(ACCENT);
+                  side.setBackground(shape(BG_KEY, 24));
+                  setupSideScroll(side);
+                  row(c, 52, side);
               row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
               dragButton = key("✋ سحب: متوقف", BG_KEY, v -> setDrag(held == 0));
                   row(c, 60, dragButton);
@@ -426,7 +434,22 @@ jobs:
               return c;
           }
 
-          private void setupScroll(View bar) {
+          private void setupSideScroll(View bar) {
+                  final float[] last = {0};
+                  bar.setOnTouchListener((v, e) -> {
+                      if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getX();
+                      else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                          int steps = (int) ((e.getX() - last[0]) / dp(20));
+                          if (steps != 0 && hidDevice != null && hostDevice != null) {
+                              last[0] = e.getX();
+                              try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{held, 0, 0, 0, (byte) clamp(steps, -5, 5)}); } catch (SecurityException ignored) {}
+                          }
+                      }
+                      return true;
+                  });
+              }
+
+              private void setupScroll(View bar) {
               final float[] last = {0};
               bar.setOnTouchListener((v, e) -> {
                   if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getY();
@@ -492,12 +515,17 @@ jobs:
                   kbBox.append(t);
               }
 
+              private Button deleteKey() {
+                  Button b = key("⌫", BG_KEY, v -> erase());
+                  b.setOnLongClickListener(v -> { type(0, 0x2A); return true; });
+                  return b;
+              }
+
               private void erase() {
                   int n = kbBox.length();
-                  if (n > 0) kbBox.getText().delete(n - 1, n);  // the box may differ from the TV, so always send
-                  // select the previous character, then Forward Delete: Backspace can act as Back on TVs
-                  type(MOD_SHIFT, 0x50);
-                  type(0, 0x4C);
+                  if (n == 0) { setStatus("الخانة فارغة. للحذف من التلفاز اضغط مطولاً على ⌫"); return; }
+                  kbBox.getText().delete(n - 1, n);
+                  type(0, 0x2A);
               }
 
               private void drawKeyboard(android.widget.LinearLayout root) {
@@ -516,7 +544,7 @@ jobs:
                           text("."), text(","), text("-"), text("@"), text("/"));
               }
               row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
-                      key("مسافة", BG_KEY, v -> write(" ")), key("⌫", BG_KEY, v -> erase()), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
+                      key("مسافة", BG_KEY, v -> write(" ")), deleteKey(), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
               row(root, 46, hid("◀", 0x50), hid("▲", 0x52), hid("▼", 0x51), hid("▶", 0x4F),
                           key("OK", BG_KEY, v -> type(0, 0x28)), key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
           }

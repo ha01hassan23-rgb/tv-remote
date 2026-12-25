@@ -36,8 +36,8 @@ jobs:
                   applicationId 'tv.remote'
                   minSdk 28
                   targetSdk 33
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 3
+                  versionName '3.0'
               }
           }
           EOF
@@ -70,6 +70,9 @@ jobs:
           import android.app.AlertDialog;
           import android.bluetooth.*;
           import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.res.ColorStateList;
+          import android.graphics.drawable.*;
           import android.content.pm.PackageManager;
           import android.os.*;
           import android.view.*;
@@ -99,9 +102,13 @@ jobs:
               private BluetoothDevice tv;
               private TextView status;
               private Handler sender;
-              private float lastX, lastY, downX, downY, restX, restY, scroll;
-              private long downTime;
-              private boolean twoFingers;
+              private float lastX, lastY, downX, downY, scroll, speed;
+              private float pendingX, pendingY;
+              private long downTime, lastTap, lastFlush;
+              private boolean twoFingers, dragging, moved, flushQueued;
+              private int held;
+              private boolean shift;
+              private final List<Button> letters = new ArrayList<>();
 
               @Override
               protected void onCreate(Bundle state) {
@@ -152,7 +159,10 @@ jobs:
                   BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(
                           "TV Remote", "Keyboard and mouse", "tv.remote",
                           BluetoothHidDevice.SUBCLASS1_COMBO, desc);
-                  hid.registerApp(sdp, null, null, getMainExecutor(), new BluetoothHidDevice.Callback() {
+                  BluetoothHidDeviceAppQosSettings qos = new BluetoothHidDeviceAppQosSettings(
+                          BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT, 800, 9, 0, 11250,
+                          BluetoothHidDeviceAppQosSettings.MAX);
+                  hid.registerApp(sdp, null, qos, getMainExecutor(), new BluetoothHidDevice.Callback() {
                       @Override
                       public void onAppStatusChanged(BluetoothDevice device, boolean registered) {
                           status.setText(registered ? "جاهز. اضغط (اتصال)" : "التسجيل متوقف، أعد فتح التطبيق");
@@ -191,7 +201,8 @@ jobs:
 
               private void click(int button) {
                   sender.post(() -> {
-                      mouse(button, 0, 0, 0);
+                      flush();
+                    mouse(button, 0, 0, 0);
                       SystemClock.sleep(30);
                       mouse(0, 0, 0, 0);
                   });
@@ -229,114 +240,313 @@ jobs:
                   else if (shifted.indexOf(c) >= 0) key(2, codes[shifted.indexOf(c)]);
               }
 
+              // Collect finger movement and send it at a steady rate to avoid lag
+              private synchronized void moveBy(float x, float y) {
+                  pendingX += x;
+                  pendingY += y;
+                  if (!flushQueued) {
+                      flushQueued = true;
+                      long wait = Math.max(0, 12 - (SystemClock.uptimeMillis() - lastFlush));
+                      sender.postDelayed(this::flush, wait);
+                  }
+              }
+
+              private void flush() {
+                  int x, y;
+                  synchronized (this) {
+                      x = clamp((int) pendingX);
+                      y = clamp((int) pendingY);
+                      pendingX -= x;
+                      pendingY -= y;
+                      flushQueued = false;
+                      lastFlush = SystemClock.uptimeMillis();
+                  }
+                  if (x != 0 || y != 0) mouse(held, x, y, 0);
+              }
+
+              private void hold(int button) {
+                  sender.post(() -> {
+                      flush();
+                      held = button;
+                      mouse(held, 0, 0, 0);
+                  });
+              }
+
               private boolean touch(View v, MotionEvent e) {
+                  float dp = getResources().getDisplayMetrics().density;
                   switch (e.getActionMasked()) {
                       case MotionEvent.ACTION_DOWN:
                           lastX = downX = e.getX();
                           lastY = downY = e.getY();
                           downTime = e.getEventTime();
-                          restX = restY = scroll = 0;
-                          twoFingers = false;
+                          scroll = 0;
+                          twoFingers = moved = false;
+                          // tap then touch again and hold = drag
+                          dragging = downTime - lastTap < 250;
+                          if (dragging) hold(1);
                           break;
                       case MotionEvent.ACTION_POINTER_DOWN:
                           twoFingers = true;
                           break;
+                      case MotionEvent.ACTION_POINTER_UP:
+                          int other = e.getActionIndex() == 0 ? 1 : 0;
+                          lastX = e.getX(other);
+                          lastY = e.getY(other);
+                          break;
                       case MotionEvent.ACTION_MOVE:
-                          float dx = e.getX() - lastX, dy = e.getY() - lastY;
+                          float dx = (e.getX() - lastX) / dp, dy = (e.getY() - lastY) / dp;
                           lastX = e.getX();
                           lastY = e.getY();
+                          if (Math.hypot(e.getX() - downX, e.getY() - downY) > 8 * dp) moved = true;
+                          if (!moved) break;
                           if (twoFingers) {
                               scroll += dy;
-                              int steps = (int) (scroll / 40);
+                              int steps = (int) (scroll / 18);
                               if (steps != 0) {
-                                  mouse(0, 0, 0, steps);
-                                  scroll -= steps * 40;
+                                  scroll -= steps * 18;
+                                  sender.post(() -> mouse(held, 0, 0, steps));
                               }
                           } else {
-                              restX += dx * 0.8f;
-                              restY += dy * 0.8f;
-                              int x = (int) restX, y = (int) restY;
-                              restX -= x;
-                              restY -= y;
-                              if (x != 0 || y != 0) mouse(0, x, y, 0);
+                              // slow finger = precise, fast finger = long jump
+                              float gain = speed * (0.8f + Math.min((float) Math.hypot(dx, dy) / 8, 1.5f));
+                              moveBy(dx * gain, dy * gain);
                           }
                           break;
                       case MotionEvent.ACTION_UP:
-                          boolean still = Math.hypot(e.getX() - downX, e.getY() - downY) < 20;
-                          if (!twoFingers && still && e.getEventTime() - downTime < 250) click(1);
+                      case MotionEvent.ACTION_CANCEL:
+                          boolean tap = e.getActionMasked() == MotionEvent.ACTION_UP
+                                  && !moved && e.getEventTime() - downTime < 250;
+                          if (dragging) {
+                              hold(0);
+                          } else if (tap) {
+                              click(twoFingers ? 2 : 1);
+                              if (!twoFingers) lastTap = e.getEventTime();
+                          }
                           break;
                   }
                   return true;
               }
 
               private void buildScreen() {
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(24, 24, 24, 24);
+                  LinearLayout root = column();
+                  root.setPadding(dp(14), dp(10), dp(14), dp(10));
+                  root.setBackgroundColor(0xFF10141C);
 
                   status = new TextView(this);
                   status.setText("جارٍ التشغيل...");
-                  status.setTextSize(18);
+                  status.setTextColor(0xFF6EE7A0);
                   status.setGravity(Gravity.CENTER);
                   root.addView(status);
 
-                  LinearLayout top = row(root);
+                  LinearLayout top = row(root, -2);
                   button(top, "إظهار الهاتف", () -> {
                       if (adapter != null) startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE));
                   });
                   button(top, "اتصال", this::chooseDevice);
 
-                  View pad = new View(this);
-                  pad.setBackgroundColor(0xFF303846);
-                  pad.setOnTouchListener(this::touch);
-                  root.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1));
-
-                  LinearLayout clicks = row(root);
-                  button(clicks, "رجوع", () -> media(0x224));
-                  button(clicks, "الرئيسية", () -> media(0x223));
-                  button(clicks, "نقر أيمن", () -> click(2));
-
-                  LinearLayout arrows = row(root);
-                  button(arrows, "◀", () -> key(0, 0x50));
-                  button(arrows, "▲", () -> key(0, 0x52));
-                  button(arrows, "OK", () -> key(0, 0x28));
-                  button(arrows, "▼", () -> key(0, 0x51));
-                  button(arrows, "▶", () -> key(0, 0x4F));
-
-                  LinearLayout sound = row(root);
-                  button(sound, "صوت -", () -> media(0xEA));
-                  button(sound, "كتم", () -> media(0xE2));
-                  button(sound, "صوت +", () -> media(0xE9));
-
-                  EditText input = new EditText(this);
-                  input.setHint("اكتب بالحروف اللاتينية");
-                  input.setSingleLine(true);
-                  root.addView(input);
-
-                  LinearLayout text = row(root);
-                  button(text, "إرسال", () -> {
-                      for (char c : input.getText().toString().toCharArray()) type(c);
-                      input.setText("");
-                  });
-                  button(text, "مسح حرف", () -> key(0, 0x2A));
-                  button(text, "Enter", () -> key(0, 0x28));
-
+                  LinearLayout tabs = row(root, -2);
+                  FrameLayout pages = new FrameLayout(this);
+                  View[] views = {remotePage(), mousePage(), keyboardPage()};
+                  String[] names = {"ريموت", "فأرة", "كتابة"};
+                  Button[] tab = new Button[3];
+                  for (int i = 0; i < 3; i++) {
+                      final int n = i;
+                      pages.addView(views[i]);
+                      tab[i] = button(tabs, names[i], () -> show(views, tab, n));
+                  }
+                  root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+                  show(views, tab, 0);
                   setContentView(root);
               }
 
-              private LinearLayout row(LinearLayout root) {
+              private void show(View[] views, Button[] tab, int n) {
+                  for (int i = 0; i < views.length; i++) {
+                      views[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
+                      paint(tab[i], i == n ? 0xFF2563EB : 0xFF232A37);
+                  }
+              }
+
+              // same buttons as the TV remote
+              private View remotePage() {
+                  LinearLayout page = column();
+
+                  LinearLayout first = row(page, 0);
+                  paint(button(first, "⏻ تشغيل", () -> media(0x30)), 0xFFB4232F);
+                  paint(button(first, "🎤 بحث", () -> media(0x221)), 0xFF3A4456);
+                  button(first, "🔇 كتم", () -> media(0xE2));
+
+                  LinearLayout up = row(page, 0);
+                  space(up);
+                  white(repeat(up, "▲", () -> key(0, 0x52)));
+                  space(up);
+                  LinearLayout middle = row(page, 0);
+                  white(repeat(middle, "◀", () -> key(0, 0x50)));
+                  paint(button(middle, "OK", () -> key(0, 0x28)), 0xFF2563EB);
+                  white(repeat(middle, "▶", () -> key(0, 0x4F)));
+                  LinearLayout down = row(page, 0);
+                  space(down);
+                  white(repeat(down, "▼", () -> key(0, 0x51)));
+                  space(down);
+
+                  LinearLayout nav = row(page, 0);
+                  button(nav, "↩ رجوع", () -> media(0x224));
+                  white(button(nav, "⌂ الرئيسية", () -> media(0x223)));
+                  button(nav, "📺 التلفاز", () -> media(0x89));
+
+                  LinearLayout sound = row(page, 0);
+                  button(sound, "ترجمة", () -> media(0x61));
+                  repeat(sound, "صوت −", () -> media(0xEA));
+                  repeat(sound, "صوت +", () -> media(0xE9));
+                  button(sound, "≡ القائمة", () -> media(0x40));
+                  return page;
+              }
+
+              private View mousePage() {
+                  LinearLayout page = column();
+                  SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+                  int level = prefs.getInt("speed", 10);
+                  speed = level / 10f;
+
+                  View pad = new View(this);
+                  pad.setBackgroundColor(0xFF303846);
+                  pad.setOnTouchListener(this::touch);
+                  page.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  TextView label = new TextView(this);
+                  label.setText("سرعة المؤشر");
+                  label.setTextColor(0xFFB7C0D0);
+                  label.setGravity(Gravity.CENTER);
+                  page.addView(label);
+                  SeekBar bar = new SeekBar(this);
+                  bar.setMin(3);
+                  bar.setMax(30);
+                  bar.setProgress(level);
+                  bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar s, int value, boolean user) {
+                          speed = value / 10f;
+                          prefs.edit().putInt("speed", value).apply();
+                      }
+                      public void onStartTrackingTouch(SeekBar s) { }
+                      public void onStopTrackingTouch(SeekBar s) { }
+                  });
+                  page.addView(bar);
+
+                  LinearLayout clicks = row(page, -2);
+                  button(clicks, "نقر أيسر", () -> click(1));
+                  button(clicks, "نقر أيمن", () -> click(2));
+                  LinearLayout nav = row(page, -2);
+                  button(nav, "رجوع", () -> media(0x224));
+                  button(nav, "الرئيسية", () -> media(0x223));
+                  return page;
+              }
+
+              private View keyboardPage() {
+                  LinearLayout page = column();
+                  page.setGravity(Gravity.BOTTOM);
+                  for (String keys : new String[]{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "@.-_/:?!"}) {
+                      LinearLayout line = row(page, -2);
+                      line.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                      for (char c : keys.toCharArray()) {
+                          Button b = button(line, String.valueOf(c), null);
+                          b.setOnClickListener(v -> type(b.getText().charAt(0)));
+                          if (Character.isLetter(c)) letters.add(b);
+                      }
+                  }
+                  LinearLayout last = row(page, -2);
+                  last.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  button(last, "⇧", () -> {
+                      shift = !shift;
+                      for (Button b : letters) {
+                          String t = b.getText().toString();
+                          b.setText(shift ? t.toUpperCase(Locale.US) : t.toLowerCase(Locale.US));
+                      }
+                  });
+                  button(last, "مسافة", () -> type(' '));
+                  repeat(last, "⌫", () -> key(0, 0x2A));
+                  button(last, "⏎", () -> key(0, 0x28));
+
+                  LinearLayout nav = row(page, -2);
+                  button(nav, "رجوع", () -> media(0x224));
+                  button(nav, "بحث", () -> media(0x221));
+                  return page;
+              }
+
+              private int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              private LinearLayout column() {
+                  LinearLayout c = new LinearLayout(this);
+                  c.setOrientation(LinearLayout.VERTICAL);
+                  return c;
+              }
+
+              // height 0 means: share the free space
+              private LinearLayout row(LinearLayout parent, int height) {
                   LinearLayout r = new LinearLayout(this);
                   r.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-                  root.addView(r);
+                  parent.addView(r, new LinearLayout.LayoutParams(-1, height, height == 0 ? 1 : 0));
                   return r;
               }
 
-              private void button(LinearLayout row, String label, Runnable action) {
+              private void space(LinearLayout line) {
+                  line.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+              }
+
+              private Button button(LinearLayout line, String label, Runnable action) {
                   Button b = new Button(this);
                   b.setText(label);
                   b.setAllCaps(false);
-                  b.setOnClickListener(v -> action.run());
-                  row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+                  b.setTextSize(16);
+                  b.setPadding(0, 0, 0, 0);
+                  b.setMinWidth(0);
+                  b.setMinimumWidth(0);
+                  b.setStateListAnimator(null);
+                  paint(b, 0xFF232A37);
+                  if (action != null) b.setOnClickListener(v -> action.run());
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                          line.getLayoutParams().height == 0 ? -1 : dp(52), 1);
+                  lp.setMargins(dp(2), dp(3), dp(2), dp(3));
+                  line.addView(b, lp);
+                  return b;
+              }
+
+              // keeps sending while the button is held
+              private Button repeat(LinearLayout line, String label, Runnable action) {
+                  Button b = button(line, label, null);
+                  Handler ui = new Handler(Looper.getMainLooper());
+                  Runnable again = new Runnable() {
+                      public void run() {
+                          action.run();
+                          ui.postDelayed(this, 120);
+                      }
+                  };
+                  b.setOnTouchListener((v, e) -> {
+                      if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                          v.setPressed(true);
+                          action.run();
+                          ui.postDelayed(again, 400);
+                      } else if (e.getActionMasked() == MotionEvent.ACTION_UP
+                              || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                          v.setPressed(false);
+                          ui.removeCallbacks(again);
+                      }
+                      return true;
+                  });
+                  return b;
+              }
+
+              private void paint(Button b, int color) {
+                  GradientDrawable shape = new GradientDrawable();
+                  shape.setColor(color);
+                  shape.setCornerRadius(dp(14));
+                  b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x883B82F6), shape, null));
+                  b.setTextColor(0xFFF2F4F8);
+              }
+
+              private void white(Button b) {
+                  paint(b, 0xFFEDEFF3);
+                  b.setTextColor(0xFF10141C);
               }
 
               @Override

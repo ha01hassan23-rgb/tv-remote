@@ -45,6 +45,7 @@ jobs:
               <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
               <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <application android:label="ريموت 2" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize">
                       <intent-filter>
@@ -52,6 +53,7 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+                  <service android:name=".MainActivity$KeepService" android:exported="false"/>
               </application>
           </manifest>
           EOF
@@ -221,6 +223,7 @@ jobs:
               }
 
               private void registerHid() {
+                  startForegroundService(new android.content.Intent(this, KeepService.class));
                   if (adapter == null) return;
                   if (!adapter.isEnabled()) { setStatus("يرجى تفعيل البلوتوث أولاً"); return; }
                   if (!hasBtConnect()) { requestBtPermissions(); setStatus("امنح صلاحية البلوتوث ثم أعد المحاولة"); return; }
@@ -445,11 +448,19 @@ jobs:
                   kbBox.setPadding(dp(12), dp(8), dp(12), dp(8));
                   kbBox.setShowSoftInputOnFocus(false);
                   flex(c, kbBox);
+                  kbBox.addTextChangedListener(new android.text.TextWatcher() {
+                      @Override public void beforeTextChanged(CharSequence t, int a, int b, int n) {}
+                      @Override public void afterTextChanged(android.text.Editable e) {}
+                      @Override public void onTextChanged(CharSequence t, int start, int before, int count) {
+                          if (count > 0) sendText(t.subSequence(start, start + count).toString());
+                      }
+                  });
                   row(c, 48, key("لصق وإرسال", ACCENT, v -> pasteAndSend()),
                           key("إعادة إرسال", BG_KEY, v -> sendText(kbBox.getText().toString())),
                           key("مسح الخانة", BG_KEY, v -> kbBox.setText("")));
                   android.widget.LinearLayout keys = column();
                   c.addView(keys);
+                  kbBox.setMinimumHeight(dp(56));
                   drawKeyboard(keys);
                   return c;
               }
@@ -460,18 +471,18 @@ jobs:
                   if (data == null || data.getItemCount() == 0) { setStatus("لا يوجد نص منسوخ"); return; }
                   String t = data.getItemAt(0).coerceToText(this).toString();
                   kbBox.append(t);
-                  sendText(t);
+                  setStatus("تم لصق " + t.length() + " حرفاً");
               }
 
               // writes on the TV and shows the same text in the box
               private void write(String t) {
                   kbBox.append(t);
-                  sendText(t);
               }
 
               private void erase() {
                   int n = kbBox.length();
-                  if (n > 0) kbBox.getText().delete(n - 1, n);
+                  if (n == 0) return;  // an empty Backspace acts as Back on the TV
+                  kbBox.getText().delete(n - 1, n);
                   type(0, 0x2A);
               }
 
@@ -491,7 +502,7 @@ jobs:
                           text("."), text(","), text("-"), text("@"), text("/"));
               }
               row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
-                      key("مسافة", BG_KEY, v -> write(" ")), key("⌫", BG_KEY, v -> erase()), key("إدخال", ACCENT, v -> type(0, 0x28)));
+                      key("مسافة", BG_KEY, v -> write(" ")), key("⌫", BG_KEY, v -> erase()), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
               row(root, 42, key("تبديل لغة التلفاز", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
           }
 
@@ -593,7 +604,26 @@ jobs:
               private void showConnectPanel(boolean show) {
               ui.post(() -> findViewById(resId("id", "connect_panel")).setVisibility(show ? View.VISIBLE : View.GONE));
           }
-          private int resId(String type, String name) { return getResources().getIdentifier(name, type, getPackageName()); }
+          @Override
+              public void onBackPressed() {
+                  moveTaskToBack(true);
+              }
+
+              public static class KeepService extends android.app.Service {
+                  @Override public android.os.IBinder onBind(android.content.Intent i) { return null; }
+                  @Override public int onStartCommand(android.content.Intent i, int flags, int id) {
+                      getSystemService(android.app.NotificationManager.class).createNotificationChannel(
+                              new android.app.NotificationChannel("remote", "ريموت", android.app.NotificationManager.IMPORTANCE_LOW));
+                      startForeground(1, new android.app.Notification.Builder(this, "remote")
+                              .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                              .setContentTitle("ريموت التلفاز يعمل")
+                              .setContentIntent(android.app.PendingIntent.getActivity(this, 0,
+                                      new android.content.Intent(this, MainActivity.class), android.app.PendingIntent.FLAG_IMMUTABLE))
+                              .build());
+                      return START_NOT_STICKY;
+                  }
+              }
+              private int resId(String type, String name) { return getResources().getIdentifier(name, type, getPackageName()); }
               private void setStatus(String s) { ui.post(() -> status.setText(s)); }
 
               @Override
@@ -605,6 +635,7 @@ jobs:
                       if (adapter != null && hidDevice != null) adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice);
                   } catch (Exception ignored) {}
                   exec.shutdownNow();
+                  stopService(new android.content.Intent(this, KeepService.class));
               }
           }
           EOF

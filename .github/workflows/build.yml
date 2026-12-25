@@ -278,7 +278,7 @@ jobs:
                   int ix = Math.round(dx), iy = Math.round(dy);
                   while (ix != 0 || iy != 0) {
                       int sx = clamp(ix, -127, 127), sy = clamp(iy, -127, 127);
-                      sendMouse(held, (byte)sx, (byte)sy, (byte)0);
+                      sendMouse((byte)0, (byte)sx, (byte)sy, (byte)0);
                       ix -= sx; iy -= sy;
                   }
               }
@@ -302,8 +302,6 @@ jobs:
           private static final byte MOD_CTRL = 0x01, MOD_SHIFT = 0x02;
           private boolean kbArabic = true, kbShift = false;
               private android.widget.EditText kbBox;
-              private volatile byte held = 0;  // left button kept down while dragging
-              private Button dragButton;
           private final View[] pages = new View[3];
           private final Button[] tabButtons = new Button[3];
 
@@ -376,7 +374,6 @@ jobs:
           }
 
           private void showPage(int n) {
-                  if (held != 0) setDrag(false);
               for (int i = 0; i < 3; i++) {
                   pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
                   tabButtons[i].setBackground(shape(i == n ? ACCENT : BG_KEY, 14));
@@ -421,15 +418,13 @@ jobs:
               setupTouchpad(pad);
               setupScroll(scroll);
                   TextView side = new TextView(this);
-                  side.setText("◀   تمرير جانبي   ▶");
+                  side.setText("◀   اسحب يميناً أو يساراً   ▶");
                   side.setGravity(android.view.Gravity.CENTER);
                   side.setTextColor(ACCENT);
                   side.setBackground(shape(BG_KEY, 24));
                   setupSideScroll(side);
                   row(c, 52, side);
               row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
-              dragButton = key("✋ سحب: متوقف", BG_KEY, v -> setDrag(held == 0));
-                  row(c, 60, dragButton);
                   row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
               return c;
           }
@@ -439,10 +434,10 @@ jobs:
                   bar.setOnTouchListener((v, e) -> {
                       if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getX();
                       else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                          int steps = (int) ((e.getX() - last[0]) / dp(20));
-                          if (steps != 0 && hidDevice != null && hostDevice != null) {
+                          float move = e.getX() - last[0];
+                          if (Math.abs(move) >= dp(40)) {
                               last[0] = e.getX();
-                              try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{held, 0, 0, 0, (byte) clamp(steps, -5, 5)}); } catch (SecurityException ignored) {}
+                              type(0, move > 0 ? 0x4F : 0x50);
                           }
                       }
                       return true;
@@ -463,14 +458,6 @@ jobs:
                   return true;
               });
           }
-
-          private void setDrag(boolean on) {
-                  held = (byte) (on ? 1 : 0);
-                  sendMouse(held, (byte) 0, (byte) 0, (byte) 0);
-                  dragButton.setText(on ? "✋ سحب: يعمل" : "✋ سحب: متوقف");
-                  dragButton.setBackground(shape(on ? ACCENT : BG_KEY, 14));
-                  dragButton.setTextColor(on ? DARK : FG);
-              }
 
               private View keyboardPage() {
                   android.widget.LinearLayout c = column();
@@ -545,8 +532,8 @@ jobs:
               }
               row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
                       key("مسافة", BG_KEY, v -> write(" ")), deleteKey(), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
-              row(root, 46, hid("◀", 0x50), hid("▲", 0x52), hid("▼", 0x51), hid("▶", 0x4F),
-                          key("OK", BG_KEY, v -> type(0, 0x28)), key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
+              row(root, 46, key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)), hid("▲", 0x52), key("OK", BG_KEY, v -> type(0, 0x28)));
+              row(root, 46, hid("◀", 0x50), hid("▼", 0x51), hid("▶", 0x4F));
           }
 
           private Button text(String s) { return key(s, BG_KEY, v -> write(s)); }

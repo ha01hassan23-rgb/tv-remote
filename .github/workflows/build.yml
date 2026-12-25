@@ -342,4 +342,265 @@ jobs:
               return r;
           }
 
-          pri
+          private void flex(android.widget.LinearLayout parent, View v) {
+              parent.addView(v, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
+          }
+
+          private Button hid(String label, int code) { return key(label, BG_KEY, v -> type(0, code)); }
+          private Button media(String label, int usage) { return key(label, BG_KEY, v -> exec.execute(() -> sendMedia(usage))); }
+
+          private void setupTabs() {
+              pages[0] = remotePage();
+              pages[1] = mousePage();
+              pages[2] = keyboardPage();
+              pages[3] = pastePage();
+              android.widget.FrameLayout content = findViewById(resId("id", "content"));
+              for (View p : pages) content.addView(p, -1, -1);
+              android.widget.LinearLayout tabs = findViewById(resId("id", "tabs"));
+              String[] names = {"الريموت", "الماوس", "الكيبورد", "لصق نص"};
+              for (int i = 0; i < 4; i++) {
+                  final int n = i;
+                  tabButtons[i] = key(names[i], BG_KEY, v -> showPage(n));
+                  tabButtons[i].setTextSize(14);
+                  android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(0, dp(52), 1);
+                  p.setMargins(dp(3), dp(6), dp(3), 0);
+                  tabs.addView(tabButtons[i], p);
+              }
+              showPage(0);
+          }
+
+          private void showPage(int n) {
+              for (int i = 0; i < 4; i++) {
+                  pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
+                  tabButtons[i].setBackground(shape(i == n ? ACCENT : BG_KEY, 14));
+                  tabButtons[i].setTextColor(i == n ? DARK : FG);
+              }
+              android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+              im.hideSoftInputFromWindow(pages[n].getWindowToken(), 0);
+          }
+
+          private View remotePage() {
+              android.widget.LinearLayout c = column();
+              row(c, 56, media("⏻ طاقة", 0x30), media("كتم", 0xE2), media("القائمة", 0x40));
+              flex(c, new View(this));
+              row(c, 72, new View(this), hid("▲", 0x52), new View(this));
+              row(c, 72, hid("◀", 0x50), key("OK", ACCENT, v -> type(0, 0x28)), hid("▶", 0x4F));
+              row(c, 72, new View(this), hid("▼", 0x51), new View(this));
+              flex(c, new View(this));
+              row(c, 60, media("رجوع", 0x224), media("الرئيسية", 0x223), media("⏯ تشغيل", 0xCD));
+              row(c, 60, media("صوت −", 0xEA), media("صوت +", 0xE9));
+              return c;
+          }
+
+          private View mousePage() {
+              android.widget.LinearLayout c = column();
+              android.widget.LinearLayout area = new android.widget.LinearLayout(this);
+              area.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+              TextView pad = new TextView(this);
+              pad.setText("اسحب لتحريك المؤشر\nالمس مرة للنقر");
+              pad.setGravity(android.view.Gravity.CENTER);
+              pad.setTextColor(0xFF9AA8C0);
+              pad.setBackground(shape(0xFF121826, 24));
+              TextView scroll = new TextView(this);
+              scroll.setText("▲\n\nتمرير\n\n▼");
+              scroll.setGravity(android.view.Gravity.CENTER);
+              scroll.setTextColor(ACCENT);
+              scroll.setBackground(shape(BG_KEY, 24));
+              area.addView(pad, new android.widget.LinearLayout.LayoutParams(0, -1, 1));
+              android.widget.LinearLayout.LayoutParams sp = new android.widget.LinearLayout.LayoutParams(dp(56), -1);
+              sp.leftMargin = dp(8);
+              area.addView(scroll, sp);
+              flex(c, area);
+              setupTouchpad(pad);
+              setupScroll(scroll);
+              row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
+              row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
+              return c;
+          }
+
+          private void setupScroll(View bar) {
+              final float[] last = {0};
+              bar.setOnTouchListener((v, e) -> {
+                  if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getY();
+                  else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                      int steps = (int) ((last[0] - e.getY()) / dp(20));
+                      if (steps != 0) {
+                          last[0] = e.getY();
+                          sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) clamp(steps, -5, 5));
+                      }
+                  }
+                  return true;
+              });
+          }
+
+          private View keyboardPage() {
+              android.widget.LinearLayout c = column();
+              c.setGravity(android.view.Gravity.BOTTOM);
+              drawKeyboard(c);
+              return c;
+          }
+
+          private void drawKeyboard(android.widget.LinearLayout root) {
+              root.removeAllViews();
+              keyRow(root, "1 2 3 4 5 6 7 8 9 0");
+              if (kbArabic) {
+                  keyRow(root, "ض ص ث ق ف غ ع ه خ ح ج");
+                  keyRow(root, "ش س ي ب ل ا ت ن م ك ط");
+                  keyRow(root, "ذ ء ؤ ر ى ة و ز ظ د");
+                  keyRow(root, "أ إ آ ئ لا");
+              } else {
+                  keyRow(root, kbShift ? "Q W E R T Y U I O P" : "q w e r t y u i o p");
+                  keyRow(root, kbShift ? "A S D F G H J K L" : "a s d f g h j k l");
+                  keyRow(root, kbShift ? "Z X C V B N M" : "z x c v b n m");
+                  row(root, 56, key("⇧", BG_KEY, v -> { kbShift = !kbShift; drawKeyboard(root); }),
+                          text("."), text(","), text("-"), text("@"), text("/"));
+              }
+              row(root, 56, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
+                      key("مسافة", BG_KEY, v -> type(0, 0x2C)), hid("⌫", 0x2A), key("إدخال", ACCENT, v -> type(0, 0x28)));
+              row(root, 48, key("تبديل لغة التلفاز", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
+          }
+
+          private Button text(String s) { return key(s, BG_KEY, v -> sendText(s)); }
+
+          private void keyRow(android.widget.LinearLayout root, String labels) {
+              String[] names = labels.split(" ");
+              View[] keys = new View[names.length];
+              for (int i = 0; i < names.length; i++) {
+                  keys[i] = text(names[i]);
+                  ((Button) keys[i]).setTextSize(19);
+              }
+              android.widget.LinearLayout r = row(root, 56, keys);
+              for (View k : keys) ((android.widget.LinearLayout.LayoutParams) k.getLayoutParams()).setMargins(dp(1), dp(3), dp(1), dp(3));
+              r.requestLayout();
+          }
+
+          private View pastePage() {
+              android.widget.LinearLayout c = column();
+              android.widget.EditText box = new android.widget.EditText(this);
+              box.setHint("الصق النص هنا أو اكتبه بكيبورد هاتفك");
+              box.setTextColor(FG);
+              box.setHintTextColor(0xFF9AA8C0);
+              box.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+              box.setBackground(shape(0xFF121826, 16));
+              box.setPadding(dp(14), dp(14), dp(14), dp(14));
+              flex(c, box);
+              row(c, 56, key("لصق", BG_KEY, v -> {
+                  android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                  android.content.ClipData data = cm.getPrimaryClip();
+                  if (data != null && data.getItemCount() > 0) box.getText().insert(Math.max(0, box.getSelectionStart()), data.getItemAt(0).coerceToText(this));
+              }), key("مسح", BG_KEY, v -> box.setText("")));
+              row(c, 60, key("إرسال إلى التلفاز", ACCENT, v -> sendText(box.getText().toString())));
+              TextView note = new TextView(this);
+              note.setText("أرسل لغة واحدة في كل مرة، واجعل لغة التلفاز مطابقة.");
+              note.setTextColor(0xFF9AA8C0);
+              c.addView(note);
+              return c;
+          }
+
+          // ---- text to key presses ----
+          // returns {modifier, code} or null when the character has no key
+          private int[] keyFor(char ch) {
+              if (ch >= 'a' && ch <= 'z') return new int[]{0, 0x04 + ch - 'a'};
+              if (ch >= 'A' && ch <= 'Z') return new int[]{MOD_SHIFT, 0x04 + ch - 'A'};
+              if (ch >= '1' && ch <= '9') return new int[]{0, 0x1E + ch - '1'};
+              String arabic = "ضصثقفغعهخحجدشسيبلاتنمكطئءؤرىةوزظذ";
+              int[] codes = {0x14,0x1A,0x08,0x15,0x17,0x1C,0x18,0x0C,0x12,0x13,0x2F,0x30,0x04,0x16,0x07,0x09,0x0A,0x0B,0x0D,0x0E,0x0F,0x33,0x34,0x1D,0x1B,0x06,0x19,0x11,0x10,0x36,0x37,0x38,0x35};
+              int i = arabic.indexOf(ch);
+              if (i >= 0) return new int[]{0, codes[i]};
+              switch (ch) {
+                  case '0': return new int[]{0, 0x27};
+                  case ' ': return new int[]{0, 0x2C};
+                  case '\n': return new int[]{0, 0x28};
+                  case '.': return new int[]{0, 0x37};
+                  case ',': return new int[]{0, 0x36};
+                  case '-': return new int[]{0, 0x2D};
+                  case '/': return new int[]{0, 0x38};
+                  case '@': return new int[]{MOD_SHIFT, 0x1F};
+                  case '!': return new int[]{MOD_SHIFT, 0x1E};
+                  case '?': return new int[]{MOD_SHIFT, 0x38};
+                  case ':': return new int[]{MOD_SHIFT, 0x33};
+                  case '_': return new int[]{MOD_SHIFT, 0x2D};
+                  case 'أ': return new int[]{MOD_SHIFT, 0x0B};
+                  case 'إ': return new int[]{MOD_SHIFT, 0x1C};
+                  case 'آ': return new int[]{MOD_SHIFT, 0x11};
+                  default: return null;
+              }
+          }
+
+          private void sendText(String s) {
+              if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+              exec.execute(() -> {
+                  int skipped = 0;
+                  for (char ch : s.toCharArray()) {
+                      int[] k = keyFor(ch);
+                      if (k == null) { skipped++; continue; }
+                      press(k[0], k[1]);
+                  }
+                  if (skipped > 0) setStatus("تم تخطي " + skipped + " من الرموز غير المدعومة");
+              });
+          }
+
+          private void press(int modifier, int code) {
+              sendKeyRaw((byte) modifier, (byte) code);
+              sleep(20);
+              sendKeyRaw((byte) 0, (byte) 0);
+              sleep(15);
+          }
+
+          private void type(int modifier, int code) {
+              if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+              exec.execute(() -> press(modifier, code));
+          }
+
+          private void setupTouchpad(View pad) {
+                  pad.setOnTouchListener((v, event) -> {
+                      switch (event.getActionMasked()) {
+                          case MotionEvent.ACTION_DOWN:
+                              lastX = event.getX(); lastY = event.getY(); downX = lastX; downY = lastY; lastTapTime = System.currentTimeMillis(); return true;
+                          case MotionEvent.ACTION_MOVE:
+                              float dx = event.getX() - lastX, dy = event.getY() - lastY; lastX = event.getX(); lastY = event.getY();
+                              sendMouseMove(dx, dy); return true;
+                          case MotionEvent.ACTION_UP:
+                              float tdx = Math.abs(event.getX() - downX), tdy = Math.abs(event.getY() - downY);
+                              if (tdx < 15 && tdy < 15 && (System.currentTimeMillis() - lastTapTime) < 250) clickLeft();
+                              return true;
+                      }
+                      return false;
+                  });
+              }
+
+              private void sendMedia(int usage) {
+                  if (hidDevice == null || hostDevice == null) return;
+                  try {
+                      hidDevice.sendReport(hostDevice, 3, new byte[]{(byte) usage, (byte) (usage >> 8)});
+                      sleep(30);
+                      hidDevice.sendReport(hostDevice, 3, new byte[]{0, 0});
+                  } catch (SecurityException ignored) {}
+              }
+
+              private void showConnectPanel(boolean show) {
+              ui.post(() -> findViewById(resId("id", "connect_panel")).setVisibility(show ? View.VISIBLE : View.GONE));
+          }
+          private int resId(String type, String name) { return getResources().getIdentifier(name, type, getPackageName()); }
+              private void setStatus(String s) { ui.post(() -> status.setText(s)); }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  try {
+                      if (hidDevice != null && hostDevice != null) hidDevice.disconnect(hostDevice);
+                      if (hidDevice != null) hidDevice.unregisterApp();
+                      if (adapter != null && hidDevice != null) adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice);
+                  } catch (Exception ignored) {}
+                  exec.shutdownNow();
+              }
+          }
+          EOF
+      - name: Build
+        run: gradle assembleDebug
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/outputs/apk/debug/*.apk TvRemote.apk
+          gh release create "v${{ github.run_number }}" TvRemote.apk --repo "${{ github.repository }}" --title "TvRemote ${{ github.run_number }}" --notes "APK"

@@ -596,25 +596,47 @@ jobs:
                   setupTouchpad(pad);
                   setupScroll(up, 3);
                   setupScroll(down, -3);
-                  TextView side = new TextView(this);
-                  side.setText("◀   اسحب يميناً أو يساراً   ▶");
-                  side.setGravity(android.view.Gravity.CENTER);
-                  side.setTextColor(ACCENT);
-                  side.setBackground(shape(BG_KEY, 24));
-                  setupSideScroll(side);
-                  row(c, 52, side);
+                  TextView sideLeft = new TextView(this);
+                  sideLeft.setText("◀ يسار");
+                  sideLeft.setGravity(android.view.Gravity.CENTER);
+                  sideLeft.setTextColor(ACCENT);
+                  sideLeft.setBackground(shape(BG_KEY, 24));
+                  TextView sideRight = new TextView(this);
+                  sideRight.setText("يمين ▶");
+                  sideRight.setGravity(android.view.Gravity.CENTER);
+                  sideRight.setTextColor(ACCENT);
+                  sideRight.setBackground(shape(BG_KEY, 24));
+                  setupPressKey(sideLeft, 0x50);   // سهم اليسار
+                  setupPressKey(sideRight, 0x4F);  // سهم اليمين
+                  row(c, 52, sideLeft, sideRight);
                   row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
                   row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
                   return c;
               }
 
-              private void setupSideScroll(View bar) {
-                  final float[] last = {0};
+              /** ضغط فقط: الجهة اليسرى تتحرك يساراً، واليمنى تتحرك يميناً (مع تكرار عند الضغط المطوّل) */
+              private void setupPressKey(final View bar, final int hidCode) {
+                  final Runnable[] repeat = new Runnable[1];
+                  final Handler h = new Handler(Looper.getMainLooper());
+                  final TextView label = (bar instanceof TextView) ? (TextView) bar : null;
                   bar.setOnTouchListener((v, e) -> {
-                      if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getX();
-                      else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                          float move = e.getX() - last[0];
-                          if (Math.abs(move) >= dp(40)) { last[0] = e.getX(); type(0, move > 0 ? 0x4F : 0x50); }
+                      int action = e.getActionMasked();
+                      if (action == MotionEvent.ACTION_DOWN) {
+                          type(0, hidCode);
+                          if (label != null) { label.setBackground(shape(ACCENT, 24)); label.setTextColor(DARK); }
+                          repeat[0] = new Runnable() {
+                              @Override public void run() {
+                                  type(0, hidCode);
+                                  h.postDelayed(this, 220);
+                              }
+                          };
+                          h.postDelayed(repeat[0], 340);
+                          return true;
+                      } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                          if (repeat[0] != null) h.removeCallbacks(repeat[0]);
+                          repeat[0] = null;
+                          if (label != null) { label.setBackground(shape(BG_KEY, 24)); label.setTextColor(ACCENT); }
+                          return true;
                       }
                       return true;
                   });

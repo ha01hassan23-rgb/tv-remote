@@ -277,7 +277,7 @@ jobs:
                   int ix = Math.round(dx), iy = Math.round(dy);
                   while (ix != 0 || iy != 0) {
                       int sx = clamp(ix, -127, 127), sy = clamp(iy, -127, 127);
-                      sendMouse((byte)0, (byte)sx, (byte)sy, (byte)0);
+                      sendMouse(held, (byte)sx, (byte)sy, (byte)0);
                       ix -= sx; iy -= sy;
                   }
               }
@@ -301,6 +301,8 @@ jobs:
           private static final byte MOD_CTRL = 0x01, MOD_SHIFT = 0x02;
           private boolean kbArabic = true, kbShift = false;
               private android.widget.EditText kbBox;
+              private volatile byte held = 0;  // left button kept down while dragging
+              private Button dragButton;
           private final View[] pages = new View[3];
           private final Button[] tabButtons = new Button[3];
 
@@ -373,6 +375,7 @@ jobs:
           }
 
           private void showPage(int n) {
+                  if (held != 0) setDrag(false);
               for (int i = 0; i < 3; i++) {
                   pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
                   tabButtons[i].setBackground(shape(i == n ? ACCENT : BG_KEY, 14));
@@ -417,7 +420,9 @@ jobs:
               setupTouchpad(pad);
               setupScroll(scroll);
               row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
-              row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
+              dragButton = key("✋ سحب: متوقف", BG_KEY, v -> setDrag(held == 0));
+                  row(c, 60, dragButton);
+                  row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
               return c;
           }
 
@@ -436,7 +441,15 @@ jobs:
               });
           }
 
-          private View keyboardPage() {
+          private void setDrag(boolean on) {
+                  held = (byte) (on ? 1 : 0);
+                  sendMouse(held, (byte) 0, (byte) 0, (byte) 0);
+                  dragButton.setText(on ? "✋ سحب: يعمل" : "✋ سحب: متوقف");
+                  dragButton.setBackground(shape(on ? ACCENT : BG_KEY, 14));
+                  dragButton.setTextColor(on ? DARK : FG);
+              }
+
+              private View keyboardPage() {
                   android.widget.LinearLayout c = column();
                   kbBox = new android.widget.EditText(this);
                   kbBox.setHint("ما تكتبه أو تلصقه يظهر هنا");
@@ -482,7 +495,9 @@ jobs:
               private void erase() {
                   int n = kbBox.length();
                   if (n > 0) kbBox.getText().delete(n - 1, n);  // the box may differ from the TV, so always send
-                  type(0, 0x2A);
+                  // select the previous character, then Forward Delete: Backspace can act as Back on TVs
+                  type(MOD_SHIFT, 0x50);
+                  type(0, 0x4C);
               }
 
               private void drawKeyboard(android.widget.LinearLayout root) {

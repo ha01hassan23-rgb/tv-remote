@@ -88,6 +88,8 @@ jobs:
           <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
               <Button android:id="@+id/btn_play_pause" android:text="تشغيل / إيقاف" android:textAllCaps="false" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
           </LinearLayout>
+
+          <Button android:id="@+id/btn_keyboard" android:text="⌨ لوحة المفاتيح" android:textAllCaps="false" android:layout_width="match_parent" android:layout_height="wrap_content"/>
           <View android:id="@+id/touchpad" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:background="#303846"/>
           <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
               <Button android:id="@+id/btn_click_left" android:text="نقر أيسر" android:textAllCaps="false" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
@@ -303,7 +305,99 @@ jobs:
                   try { hidDevice.sendReport(hostDevice, ID_KEYBOARD, report); } catch (SecurityException ignored) {}
               }
 
-              private void setupTouchpad() {
+    
+          // ---- on-screen keyboard (Arabic / English) ----
+          private static final byte MOD_CTRL = 0x01, MOD_SHIFT = 0x02;
+          private boolean kbArabic = true, kbShift = false;
+
+          private void showKeyboard() {
+              android.app.Dialog dialog = new android.app.Dialog(this);
+              dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+              android.widget.LinearLayout root = new android.widget.LinearLayout(this);
+              root.setOrientation(android.widget.LinearLayout.VERTICAL);
+              root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+              dialog.setContentView(root);
+              drawKeyboard(root);
+              dialog.show();
+              android.view.Window w = dialog.getWindow();
+              w.setLayout(-1, -2);
+              w.setGravity(android.view.Gravity.BOTTOM);
+          }
+
+          private void drawKeyboard(android.widget.LinearLayout root) {
+              root.removeAllViews();
+              int shift = kbShift ? MOD_SHIFT : 0;
+              keyRow(root, "1 2 3 4 5 6 7 8 9 0", new int[]{0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27}, 0);
+              if (kbArabic) {
+                  keyRow(root, "ض ص ث ق ف غ ع ه خ ح ج د", new int[]{0x14,0x1A,0x08,0x15,0x17,0x1C,0x18,0x0C,0x12,0x13,0x2F,0x30}, 0);
+                  keyRow(root, "ش س ي ب ل ا ت ن م ك ط", new int[]{0x04,0x16,0x07,0x09,0x0A,0x0B,0x0D,0x0E,0x0F,0x33,0x34}, 0);
+                  keyRow(root, "ئ ء ؤ ر لا ى ة و ز ظ", new int[]{0x1D,0x1B,0x06,0x19,-1,0x11,0x10,0x36,0x37,0x38}, 0);
+                  android.widget.LinearLayout extra = newRow(root);
+                  addKey(extra, "أ", 1, v -> type(MOD_SHIFT, 0x0B));
+                  addKey(extra, "إ", 1, v -> type(MOD_SHIFT, 0x1C));
+                  addKey(extra, "آ", 1, v -> type(MOD_SHIFT, 0x11));
+                  addKey(extra, "ذ", 1, v -> type(0, 0x35));
+              } else {
+                  keyRow(root, kbShift ? "Q W E R T Y U I O P" : "q w e r t y u i o p", new int[]{0x14,0x1A,0x08,0x15,0x17,0x1C,0x18,0x0C,0x12,0x13}, shift);
+                  keyRow(root, kbShift ? "A S D F G H J K L" : "a s d f g h j k l", new int[]{0x04,0x16,0x07,0x09,0x0A,0x0B,0x0D,0x0E,0x0F}, shift);
+                  keyRow(root, kbShift ? "Z X C V B N M" : "z x c v b n m", new int[]{0x1D,0x1B,0x06,0x19,0x05,0x11,0x10}, shift);
+                  android.widget.LinearLayout extra = newRow(root);
+                  addKey(extra, "⇧", 2, v -> { kbShift = !kbShift; drawKeyboard(root); });
+                  addKey(extra, ".", 1, v -> type(0, 0x37));
+                  addKey(extra, ",", 1, v -> type(0, 0x36));
+                  addKey(extra, "-", 1, v -> type(0, 0x2D));
+                  addKey(extra, "@", 1, v -> type(MOD_SHIFT, 0x1F));
+                  addKey(extra, "/", 1, v -> type(0, 0x38));
+              }
+              android.widget.LinearLayout bottom = newRow(root);
+              addKey(bottom, kbArabic ? "English" : "عربي", 2, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); });
+              addKey(bottom, "مسافة", 3, v -> type(0, 0x2C));
+              addKey(bottom, "⌫", 2, v -> type(0, 0x2A));
+              addKey(bottom, "إدخال", 2, v -> type(0, 0x28));
+              android.widget.LinearLayout tv = newRow(root);
+              addKey(tv, "تبديل لغة التلفاز (Ctrl+Space)", 1, v -> type(MOD_CTRL, 0x2C));
+          }
+
+          private android.widget.LinearLayout newRow(android.widget.LinearLayout root) {
+              android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+              root.addView(row, new android.widget.LinearLayout.LayoutParams(-1, -2));
+              return row;
+          }
+
+          private void keyRow(android.widget.LinearLayout root, String labels, int[] codes, int modifier) {
+              android.widget.LinearLayout row = newRow(root);
+              String[] names = labels.split(" ");
+              for (int i = 0; i < names.length; i++) {
+                  final int code = codes[i];
+                  addKey(row, names[i], 1, v -> {
+                      if (code == -1) { type(0, 0x0A); type(0, 0x0B); }  // لا = ل ثم ا
+                      else type(modifier, code);
+                  });
+              }
+          }
+
+          private void addKey(android.widget.LinearLayout row, String label, float weight, View.OnClickListener action) {
+              Button b = new Button(this);
+              b.setText(label);
+              b.setAllCaps(false);
+              b.setTextSize(18);
+              b.setMinWidth(0);
+              b.setMinimumWidth(0);
+              b.setPadding(0, 0, 0, 0);
+              b.setOnClickListener(action);
+              row.addView(b, new android.widget.LinearLayout.LayoutParams(0, -2, weight));
+          }
+
+          private void type(int modifier, int code) {
+              if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+              exec.execute(() -> {
+                  sendKeyRaw((byte) modifier, (byte) code);
+                  sleep(20);
+                  sendKeyRaw((byte) 0, (byte) 0);
+                  sleep(10);
+              });
+          }
+          private void setupTouchpad() {
                   View pad = findViewById(resId("id", "touchpad"));
                   pad.setOnTouchListener((v, event) -> {
                       switch (event.getActionMasked()) {
@@ -335,7 +429,9 @@ jobs:
                   bindMedia(resId("id","btn_mute"), 0xE2);
                   bindMedia(resId("id","btn_play_pause"), 0xCD);
                   bindMedia(resId("id","btn_power"), 0x30);
-                  View l = findViewById(resId("id","btn_click_left"));
+    
+          findViewById(resId("id", "btn_keyboard")).setOnClickListener(v -> showKeyboard());
+              View l = findViewById(resId("id","btn_click_left"));
                   View r = findViewById(resId("id","btn_click_right"));
                   if (l != null) l.setOnClickListener(v -> exec.execute(this::clickLeft));
                   if (r != null) r.setOnClickListener(v -> exec.execute(this::clickRight));

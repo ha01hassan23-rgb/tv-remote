@@ -297,8 +297,9 @@ jobs:
           private static final int BG_KEY = 0xFF1C2433, ACCENT = 0xFF5EEAD4, FG = 0xFFEEF2F8, DARK = 0xFF06201C;
           private static final byte MOD_CTRL = 0x01, MOD_SHIFT = 0x02;
           private boolean kbArabic = true, kbShift = false;
-          private final View[] pages = new View[4];
-          private final Button[] tabButtons = new Button[4];
+              private android.widget.EditText kbBox;
+          private final View[] pages = new View[3];
+          private final Button[] tabButtons = new Button[3];
 
           private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -353,12 +354,11 @@ jobs:
               pages[0] = remotePage();
               pages[1] = mousePage();
               pages[2] = keyboardPage();
-              pages[3] = pastePage();
               android.widget.FrameLayout content = findViewById(resId("id", "content"));
               for (View p : pages) content.addView(p, -1, -1);
               android.widget.LinearLayout tabs = findViewById(resId("id", "tabs"));
-              String[] names = {"الريموت", "الماوس", "الكيبورد", "لصق نص"};
-              for (int i = 0; i < 4; i++) {
+              String[] names = {"الريموت", "الماوس", "الكيبورد"};
+              for (int i = 0; i < 3; i++) {
                   final int n = i;
                   tabButtons[i] = key(names[i], BG_KEY, v -> showPage(n));
                   tabButtons[i].setTextSize(14);
@@ -370,7 +370,7 @@ jobs:
           }
 
           private void showPage(int n) {
-              for (int i = 0; i < 4; i++) {
+              for (int i = 0; i < 3; i++) {
                   pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
                   tabButtons[i].setBackground(shape(i == n ? ACCENT : BG_KEY, 14));
                   tabButtons[i].setTextColor(i == n ? DARK : FG);
@@ -434,13 +434,48 @@ jobs:
           }
 
           private View keyboardPage() {
-              android.widget.LinearLayout c = column();
-              c.setGravity(android.view.Gravity.BOTTOM);
-              drawKeyboard(c);
-              return c;
-          }
+                  android.widget.LinearLayout c = column();
+                  kbBox = new android.widget.EditText(this);
+                  kbBox.setHint("ما تكتبه أو تلصقه يظهر هنا");
+                  kbBox.setTextColor(FG);
+                  kbBox.setTextSize(18);
+                  kbBox.setHintTextColor(0xFF9AA8C0);
+                  kbBox.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+                  kbBox.setBackground(shape(0xFF121826, 16));
+                  kbBox.setPadding(dp(12), dp(8), dp(12), dp(8));
+                  kbBox.setShowSoftInputOnFocus(false);
+                  flex(c, kbBox);
+                  row(c, 48, key("لصق وإرسال", ACCENT, v -> pasteAndSend()),
+                          key("إعادة إرسال", BG_KEY, v -> sendText(kbBox.getText().toString())),
+                          key("مسح الخانة", BG_KEY, v -> kbBox.setText("")));
+                  android.widget.LinearLayout keys = column();
+                  c.addView(keys);
+                  drawKeyboard(keys);
+                  return c;
+              }
 
-          private void drawKeyboard(android.widget.LinearLayout root) {
+              private void pasteAndSend() {
+                  android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                  android.content.ClipData data = cm.getPrimaryClip();
+                  if (data == null || data.getItemCount() == 0) { setStatus("لا يوجد نص منسوخ"); return; }
+                  String t = data.getItemAt(0).coerceToText(this).toString();
+                  kbBox.append(t);
+                  sendText(t);
+              }
+
+              // writes on the TV and shows the same text in the box
+              private void write(String t) {
+                  kbBox.append(t);
+                  sendText(t);
+              }
+
+              private void erase() {
+                  int n = kbBox.length();
+                  if (n > 0) kbBox.getText().delete(n - 1, n);
+                  type(0, 0x2A);
+              }
+
+              private void drawKeyboard(android.widget.LinearLayout root) {
               root.removeAllViews();
               keyRow(root, "1 2 3 4 5 6 7 8 9 0");
               if (kbArabic) {
@@ -452,15 +487,15 @@ jobs:
                   keyRow(root, kbShift ? "Q W E R T Y U I O P" : "q w e r t y u i o p");
                   keyRow(root, kbShift ? "A S D F G H J K L" : "a s d f g h j k l");
                   keyRow(root, kbShift ? "Z X C V B N M" : "z x c v b n m");
-                  row(root, 56, key("⇧", BG_KEY, v -> { kbShift = !kbShift; drawKeyboard(root); }),
+                  row(root, 50, key("⇧", BG_KEY, v -> { kbShift = !kbShift; drawKeyboard(root); }),
                           text("."), text(","), text("-"), text("@"), text("/"));
               }
-              row(root, 56, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
-                      key("مسافة", BG_KEY, v -> type(0, 0x2C)), hid("⌫", 0x2A), key("إدخال", ACCENT, v -> type(0, 0x28)));
-              row(root, 48, key("تبديل لغة التلفاز", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
+              row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
+                      key("مسافة", BG_KEY, v -> write(" ")), key("⌫", BG_KEY, v -> erase()), key("إدخال", ACCENT, v -> type(0, 0x28)));
+              row(root, 42, key("تبديل لغة التلفاز", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
           }
 
-          private Button text(String s) { return key(s, BG_KEY, v -> sendText(s)); }
+          private Button text(String s) { return key(s, BG_KEY, v -> write(s)); }
 
           private void keyRow(android.widget.LinearLayout root, String labels) {
               String[] names = labels.split(" ");
@@ -469,32 +504,9 @@ jobs:
                   keys[i] = text(names[i]);
                   ((Button) keys[i]).setTextSize(19);
               }
-              android.widget.LinearLayout r = row(root, 56, keys);
+              android.widget.LinearLayout r = row(root, 50, keys);
               for (View k : keys) ((android.widget.LinearLayout.LayoutParams) k.getLayoutParams()).setMargins(dp(1), dp(3), dp(1), dp(3));
               r.requestLayout();
-          }
-
-          private View pastePage() {
-              android.widget.LinearLayout c = column();
-              android.widget.EditText box = new android.widget.EditText(this);
-              box.setHint("الصق النص هنا أو اكتبه بكيبورد هاتفك");
-              box.setTextColor(FG);
-              box.setHintTextColor(0xFF9AA8C0);
-              box.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
-              box.setBackground(shape(0xFF121826, 16));
-              box.setPadding(dp(14), dp(14), dp(14), dp(14));
-              flex(c, box);
-              row(c, 56, key("لصق", BG_KEY, v -> {
-                  android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                  android.content.ClipData data = cm.getPrimaryClip();
-                  if (data != null && data.getItemCount() > 0) box.getText().insert(Math.max(0, box.getSelectionStart()), data.getItemAt(0).coerceToText(this));
-              }), key("مسح", BG_KEY, v -> box.setText("")));
-              row(c, 60, key("إرسال إلى التلفاز", ACCENT, v -> sendText(box.getText().toString())));
-              TextView note = new TextView(this);
-              note.setText("أرسل لغة واحدة في كل مرة، واجعل لغة التلفاز مطابقة.");
-              note.setTextColor(0xFF9AA8C0);
-              c.addView(note);
-              return c;
           }
 
           // ---- text to key presses ----

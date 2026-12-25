@@ -24,7 +24,7 @@ jobs:
           }
           rootProject.name = "TvRemote"
           EOF
-          mkdir -p src/main/java/com/example/tvremote src/main/res/layout
+          mkdir -p src/main/java/com/example/tvremote src/main/res/layout src/main/res/drawable
           cat > build.gradle <<'EOF'
           plugins { id 'com.android.application' version '8.5.2' }
           android {
@@ -44,7 +44,8 @@ jobs:
               <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
               <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-              <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="31"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <application android:label="ريموت 2" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize">
@@ -61,10 +62,11 @@ jobs:
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="vertical" android:layoutDirection="rtl" android:padding="12dp" android:background="#0B0F17">
-            <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#5EEAD4" android:textSize="15sp" android:padding="6dp" android:text="اضغط تفعيل ثم اتصال"/>
+            <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#5EEAD4" android:textSize="15sp" android:padding="6dp" android:text="اضغط تفعيل ثم بحث أو اتصال"/>
             <LinearLayout android:id="@+id/connect_panel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
               <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
                 <Button android:id="@+id/btn_register" android:text="تفعيل" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
+                <Button android:id="@+id/btn_scan" android:text="بحث" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
                 <Button android:id="@+id/btn_connect" android:text="اتصال" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
               </LinearLayout>
               <ListView android:id="@+id/device_list" android:layout_width="match_parent" android:layout_height="100dp"/>
@@ -87,6 +89,12 @@ jobs:
             <foreground android:drawable="@drawable/ic_fg"/>
           </adaptive-icon>
           EOF
+          cat > src/main/res/drawable/ic_youtube.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="34dp" android:viewportWidth="48" android:viewportHeight="34">
+            <path android:fillColor="#FF0033" android:pathData="M4,0h40a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-40a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M19,9l16,8 -16,8z"/>
+          </vector>
+          EOF
           cat > src/main/java/com/example/tvremote/MainActivity.java <<'EOF'
           package com.example.tvremote;
 
@@ -97,6 +105,10 @@ jobs:
           import android.bluetooth.BluetoothHidDevice;
           import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
           import android.bluetooth.BluetoothProfile;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
           import android.content.pm.PackageManager;
           import android.os.Build;
           import android.os.Bundle;
@@ -106,6 +118,7 @@ jobs:
           import android.view.View;
           import android.widget.ArrayAdapter;
           import android.widget.Button;
+          import android.widget.ImageView;
           import android.widget.ListView;
           import android.widget.TextView;
 
@@ -116,15 +129,16 @@ jobs:
           import java.util.concurrent.Executors;
 
           /**
-           * ريموت كنترول لتلفاز Android TV / Google TV (Android 14) يعمل عبر البلوتوث.
-           * الهاتف يعمل كجهاز Bluetooth HID (ماوس + لوحة مفاتيح) فيتعرف عليه التلفاز مباشرة.
+           * ريموت كنترول عام لجميع أجهزة Android TV / Google TV عبر البلوتوث HID.
+           * الهاتف يعمل كـ (ماوس + لوحة مفاتيح + أزرار وسائط)، فيتعرف عليه أي تلفاز ذكي
+           * بعد إقران بسيط، دون تثبيت أي تطبيق على التلفاز.
            */
           public class MainActivity extends Activity {
 
               private static final byte ID_MOUSE = 2;
               private static final byte ID_KEYBOARD = 1;
 
-              // واصف HID: لوحة مفاتيح (Report 1) + ماوس (Report 2)
+              // واصف HID: لوحة مفاتيح (1) + ماوس (2) + Consumer Control (3)
               private static final byte[] HID_DESCRIPTOR = new byte[] {
                   (byte)0x05,0x01,(byte)0x09,0x06,(byte)0xA1,0x01,(byte)0x85,0x01,
                   (byte)0x05,0x07,(byte)0x19,(byte)0xE0,(byte)0x29,(byte)0xE7,(byte)0x15,0x00,(byte)0x25,0x01,
@@ -152,9 +166,10 @@ jobs:
               private BluetoothAdapter adapter;
               private BluetoothHidDevice hidDevice;
               private BluetoothDevice hostDevice;
-              private final List<BluetoothDevice> paired = new ArrayList<>();
+              private final List<BluetoothDevice> devices = new ArrayList<>();
               private ArrayAdapter<String> listAdapter;
               private int selected = -1;
+              private boolean scanning = false;
               private TextView status;
               private final Handler ui = new Handler(Looper.getMainLooper());
               private final ExecutorService exec = Executors.newSingleThreadExecutor();
@@ -174,67 +189,174 @@ jobs:
                   adapter = BluetoothAdapter.getDefaultAdapter();
                   if (adapter == null) { setStatus("هذا الجهاز لا يدعم البلوتوث"); return; }
 
-                  requestBtPermissions();
+                  requestPermissionsIfNeeded();
                   findViewById(resId("id", "btn_register")).setOnClickListener(v -> registerHid());
+                  findViewById(resId("id", "btn_scan")).setOnClickListener(v -> scanDevices());
                   findViewById(resId("id", "btn_connect")).setOnClickListener(v -> connectSelected());
-                  list.setOnItemClickListener((p, v, pos, id) -> {
-                      selected = pos;
-                      if (pos >= 0 && pos < paired.size()) setStatus("تم اختيار: " + safeName(paired.get(pos)));
-                  });
+                  list.setOnItemClickListener((p, v, pos, id) -> pickDevice(pos));
 
+                  registerBtReceiver();
                   setupTabs();
-                  loadPairedDevices();
+                  loadBondedDevices();
               }
 
-              private void requestBtPermissions() {
+              // ---------- الصلاحيات ----------
+              private void requestPermissionsIfNeeded() {
+                  List<String> need = new ArrayList<>();
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                      List<String> need = new ArrayList<>();
                       if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
                           need.add(Manifest.permission.BLUETOOTH_CONNECT);
                       if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED)
                           need.add(Manifest.permission.BLUETOOTH_SCAN);
-                      if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 100);
+                  } else if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                      need.add(Manifest.permission.ACCESS_FINE_LOCATION);
                   }
+                  if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 100);
               }
 
-              private boolean hasBtConnect() {
+              private boolean hasConnectPerm() {
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
                       return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
                   return true;
               }
 
-              private void loadPairedDevices() {
-                  listAdapter.clear(); paired.clear();
-                  if (adapter == null || !hasBtConnect()) return;
-                  try {
-                      Set<BluetoothDevice> bonded = adapter.getBondedDevices();
-                      if (bonded != null) {
-                          for (BluetoothDevice d : bonded) {
-                              paired.add(d);
-                              listAdapter.add(safeName(d) + "\n" + d.getAddress());
-                          }
+              private boolean hasScanPerm() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                      return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED;
+                  return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+              }
+
+              // ---------- قائمة الأجهزة: المقترنة + المكتشفة ----------
+              private void addDevice(BluetoothDevice d) {
+                  if (d == null) return;
+                  for (int i = 0; i < devices.size(); i++) {
+                      if (same(devices.get(i), d)) {
+                          refreshDeviceLabel(i, d);
+                          return;
                       }
-                  } catch (SecurityException e) { setStatus("صلاحية البلوتوث مفقودة"); }
-                  if (paired.isEmpty()) listAdapter.add("لا توجد أجهزة مقترنة. قم بإقران التلفاز من إعدادات البلوتوث أولاً.");
+                  }
+                  devices.add(d);
+                  listAdapter.add(label(d));
+              }
+
+              private void refreshDeviceLabel(int i, BluetoothDevice d) {
+                  devices.set(i, d);
+                  listAdapter.remove(listAdapter.getItem(i));
+                  listAdapter.insert(label(d), i);
+              }
+
+              private boolean same(BluetoothDevice a, BluetoothDevice b) {
+                  try { return a.getAddress() != null && a.getAddress().equals(b.getAddress()); }
+                  catch (SecurityException e) { return false; }
+              }
+
+              private String label(BluetoothDevice d) {
+                  String bonded = "";
+                  try { if (d.getBondState() == BluetoothDevice.BOND_BONDED) bonded = "  ✔ مقترن"; } catch (SecurityException ignored) {}
+                  return safeName(d) + bonded + "\n" + safeAddress(d);
               }
 
               private String safeName(BluetoothDevice d) {
-                  try { return d.getName() != null ? d.getName() : "جهاز غير معروف"; }
-                  catch (SecurityException e) { return "جهاز"; }
+                  try { return d.getName() != null ? d.getName() : "تلفاز / جهاز بلوتوث"; }
+                  catch (SecurityException e) { return "جهاز بلوتوث"; }
               }
 
-              private void registerHid() {
-                  startForegroundService(new android.content.Intent(this, KeepService.class));
+              private String safeAddress(BluetoothDevice d) {
+                  try { return d.getAddress() != null ? d.getAddress() : ""; }
+                  catch (SecurityException e) { return ""; }
+              }
+
+              private void refreshLabels() {
+                  for (int i = 0; i < devices.size(); i++) refreshDeviceLabel(i, devices.get(i));
+              }
+
+              private void loadBondedDevices() {
+                  listAdapter.clear(); devices.clear(); selected = -1;
+                  if (adapter == null || !hasConnectPerm()) return;
+                  try {
+                      Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                      if (bonded != null) for (BluetoothDevice d : bonded) addDevice(d);
+                  } catch (SecurityException e) { setStatus("صلاحية البلوتوث مفقودة"); }
+                  if (devices.isEmpty())
+                      listAdapter.add("لا توجد أجهزة بعد — اضغط «بحث» لاكتشاف التلفاز ثم اختره للاقتران");
+              }
+
+              private void registerBtReceiver() {
+                  IntentFilter f = new IntentFilter();
+                  f.addAction(BluetoothDevice.ACTION_FOUND);
+                  f.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+                  f.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+                  registerReceiver(btReceiver, f);
+              }
+
+              private final BroadcastReceiver btReceiver = new BroadcastReceiver() {
+                  @Override
+                  public void onReceive(Context context, Intent intent) {
+                      String action = intent.getAction();
+                      BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                      if (BluetoothDevice.ACTION_FOUND.equals(action)) {
+                          addDevice(d);
+                          setStatus("تم العثور على: " + safeName(d));
+                      } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
+                          scanning = false;
+                          setStatus("انتهى البحث — اختر التلفاز ثم اضغط اتصال (أو سيُقترن تلقائياً)");
+                      } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action) && d != null) {
+                          int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
+                          if (state == BluetoothDevice.BOND_BONDED) {
+                              addDevice(d);
+                              refreshLabels();
+                              setStatus("تم الاقتران مع " + safeName(d) + " — جاري الاتصال...");
+                              for (int i = 0; i < devices.size(); i++) {
+                                  if (same(devices.get(i), d)) { selected = i; break; }
+                              }
+                              connectSelected();
+                          } else if (state == BluetoothDevice.BOND_NONE) {
+                              setStatus("لم يتم الاقتران — أكّد الطلب على شاشة التلفاز ثم أعد المحاولة");
+                              refreshLabels();
+                          }
+                      }
+                  }
+              };
+
+              private void scanDevices() {
                   if (adapter == null) return;
                   if (!adapter.isEnabled()) { setStatus("يرجى تفعيل البلوتوث أولاً"); return; }
-                  if (!hasBtConnect()) { requestBtPermissions(); setStatus("امنح صلاحية البلوتوث ثم أعد المحاولة"); return; }
+                  if (!hasScanPerm()) { requestPermissionsIfNeeded(); setStatus("امنح صلاحية البلوتوث/الموقع ثم أعد البحث"); return; }
+                  if (adapter.isDiscovering()) adapter.cancelDiscovery();
+                  if (listAdapter.getCount() == 1 && devices.isEmpty()) listAdapter.clear();
+                  scanning = true;
+                  setStatus("جاري البحث عن التلفزيونات القريبة... تأكد أن بلوتوث التلفاز قابل للاكتشاف");
+                  try { adapter.startDiscovery(); } catch (SecurityException e) { setStatus("صلاحية المسح مرفوضة: " + e.getMessage()); }
+              }
+
+              private void pickDevice(int pos) {
+                  if (pos < 0 || pos >= devices.size()) return;
+                  selected = pos;
+                  BluetoothDevice d = devices.get(pos);
+                  setStatus("تم اختيار: " + safeName(d));
+                  try {
+                      if (d.getBondState() != BluetoothDevice.BOND_BONDED) {
+                          if (adapter.isDiscovering()) adapter.cancelDiscovery();
+                          setStatus("جاري الاقتران مع " + safeName(d) + " ... أكّد الطلب على شاشة التلفاز");
+                          d.createBond();
+                      }
+                  } catch (SecurityException e) {
+                      setStatus("تعذر الاقتران تلقائياً — اقترن التلفاز من إعدادات الهاتف ثم اضغط اتصال");
+                  }
+              }
+
+              // ---------- HID ----------
+              private void registerHid() {
+                  startForegroundService(new Intent(this, KeepService.class));
+                  if (adapter == null) return;
+                  if (!adapter.isEnabled()) { setStatus("يرجى تفعيل البلوتوث أولاً"); return; }
+                  if (!hasConnectPerm()) { requestPermissionsIfNeeded(); setStatus("امنح صلاحية البلوتوث ثم أعد المحاولة"); return; }
                   try { adapter.getProfileProxy(this, profileListener, BluetoothProfile.HID_DEVICE); setStatus("جاري تفعيل وضع HID..."); }
                   catch (Exception e) { setStatus("فشل تفعيل HID: " + e.getMessage()); }
               }
 
               private final BluetoothProfile.ServiceListener profileListener = new BluetoothProfile.ServiceListener() {
-                  @Override
-                  public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                  @Override public void onServiceConnected(int profile, BluetoothProfile proxy) {
                       if (profile == BluetoothProfile.HID_DEVICE) {
                           hidDevice = (BluetoothHidDevice) proxy;
                           BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(
@@ -242,30 +364,52 @@ jobs:
                                   BluetoothHidDevice.SUBCLASS1_COMBO, HID_DESCRIPTOR);
                           try {
                               boolean ok = hidDevice.registerApp(sdp, null, null, exec, callback);
-                              setStatus(ok ? "HID جاهز. اختر التلفاز واضغط اتصال." : "فشل تسجيل HID (قد يكون غير مدعوم على هذا الهاتف)");
+                              setStatus(ok ? "HID جاهز. ابحث عن التلفاز أو اختره ثم اضغط اتصال." : "فشل تسجيل HID (قد يكون غير مدعوم على هذا الهاتف)");
                           } catch (SecurityException e) { setStatus("صلاحية مرفوضة: " + e.getMessage()); }
                       }
                   }
-                  @Override public void onServiceDisconnected(int profile) { if (profile == BluetoothProfile.HID_DEVICE) { hidDevice = null; setStatus("تم فصل خدمة HID"); } }
+                  @Override public void onServiceDisconnected(int profile) {
+                      if (profile == BluetoothProfile.HID_DEVICE) { hidDevice = null; setStatus("تم فصل خدمة HID"); }
+                  }
               };
 
               private final BluetoothHidDevice.Callback callback = new BluetoothHidDevice.Callback() {
-                  @Override public void onAppStatusChanged(BluetoothDevice d, boolean registered) { setStatus(registered ? "HID جاهز. اختر التلفاز واضغط اتصال." : "HID غير مسجل"); }
+                  @Override public void onAppStatusChanged(BluetoothDevice d, boolean registered) {
+                      setStatus(registered ? "HID جاهز. اختر التلفاز واضغط اتصال." : "HID غير مسجل");
+                  }
                   @Override public void onConnectionStateChanged(BluetoothDevice device, int state) {
-                      if (state == BluetoothProfile.STATE_CONNECTED) { hostDevice = device; showConnectPanel(false); setStatus("متصل بـ " + safeName(device) + " - يمكنك التحكم الآن"); }
-                      else if (state == BluetoothProfile.STATE_DISCONNECTED) { if (hostDevice != null && hostDevice.equals(device)) hostDevice = null; showConnectPanel(true); setStatus("غير متصل"); }
-                      else if (state == BluetoothProfile.STATE_CONNECTING) { setStatus("جاري الاتصال بـ " + safeName(device) + "..."); }
+                      if (state == BluetoothProfile.STATE_CONNECTED) {
+                          hostDevice = device;
+                          showConnectPanel(false);
+                          setStatus("متصل بـ " + safeName(device) + " - يمكنك التحكم الآن");
+                      } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                          if (hostDevice != null && hostDevice.equals(device)) hostDevice = null;
+                          showConnectPanel(true);
+                          setStatus("غير متصل — اختر التلفاز وأعد الاتصال");
+                      } else if (state == BluetoothProfile.STATE_CONNECTING) {
+                          setStatus("جاري الاتصال بـ " + safeName(device) + "...");
+                      }
                   }
               };
 
               private void connectSelected() {
-                  if (hidDevice == null) { setStatus("اضغط 'تفعيل وضع HID' أولاً"); return; }
-                  if (selected < 0 || selected >= paired.size()) { loadPairedDevices(); setStatus("اختر التلفاز من القائمة (يجب أن يكون مقترناً مسبقاً)"); return; }
-                  BluetoothDevice target = paired.get(selected);
+                  if (hidDevice == null) { setStatus("اضغط «تفعيل» أولاً"); return; }
+                  if (selected < 0 || selected >= devices.size()) {
+                      loadBondedDevices();
+                      setStatus("اختر تلفازاً من القائمة أولاً (أو اضغط «بحث» للعثور عليه)");
+                      return;
+                  }
+                  BluetoothDevice target = devices.get(selected);
                   try {
+                      if (target.getBondState() != BluetoothDevice.BOND_BONDED) {
+                          setStatus("يجب اقتران التلفاز أولاً — اختره من القائمة وانتظر تأكيد الاقتران على التلفاز");
+                          target.createBond();
+                          return;
+                      }
                       if (hostDevice != null && !hostDevice.equals(target)) hidDevice.disconnect(hostDevice);
                       boolean ok = hidDevice.connect(target);
-                      setStatus(ok ? "طلب الاتصال أُرسل إلى " + safeName(target) : "تعذر إرسال طلب الاتصال");
+                      setStatus(ok ? "طلب الاتصال أُرسل إلى " + safeName(target)
+                              : "لم يستجب التلفاز — أكّد الاقتران على شاشته ثم أعد الضغط على «اتصال»");
                   } catch (SecurityException e) { setStatus("صلاحية مرفوضة: " + e.getMessage()); }
               }
 
@@ -288,135 +432,160 @@ jobs:
               private void sleep(long ms){ try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
 
               // ---- keyboard ----
-              private void sendKey(int keyCode) { sendKeyRaw((byte)0x00, (byte)keyCode); sendKeyRaw((byte)0x00, (byte)0x00); }
               private void sendKeyRaw(byte modifier, byte key1) {
                   if (hidDevice == null || hostDevice == null) return;
                   byte[] report = new byte[8];
                   report[0] = modifier; report[2] = key1;
                   try { hidDevice.sendReport(hostDevice, ID_KEYBOARD, report); } catch (SecurityException ignored) {}
               }
+              private void press(int modifier, int code) {
+                  sendKeyRaw((byte) modifier, (byte) code);
+                  sleep(20);
+                  sendKeyRaw((byte) 0, (byte) 0);
+                  sleep(15);
+              }
 
-    
-          // ---- screens ----
-          private static final int BG_KEY = 0xFF1C2433, ACCENT = 0xFF5EEAD4, FG = 0xFFEEF2F8, DARK = 0xFF06201C;
-          private static final byte MOD_CTRL = 0x01, MOD_SHIFT = 0x02;
-          private boolean kbArabic = true, kbShift = false;
+              // ---------- واجهة الصفحات ----------
+              private static final int BG_KEY = 0xFF1C2433, ACCENT = 0xFF5EEAD4, FG = 0xFFEEF2F8, DARK = 0xFF06201C;
+              private static final byte MOD_CTRL = 0x01, MOD_SHIFT = 0x02;
+              private boolean kbArabic = true, kbShift = false;
               private android.widget.EditText kbBox;
-          private final View[] pages = new View[3];
-          private final Button[] tabButtons = new Button[3];
+              private final View[] pages = new View[3];
+              private final Button[] tabButtons = new Button[3];
 
-          private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-
-          private android.graphics.drawable.GradientDrawable shape(int color, int radius) {
-              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-              g.setColor(color);
-              g.setCornerRadius(dp(radius));
-              return g;
-          }
-
-          private Button key(String label, int color, View.OnClickListener action) {
-              Button b = new Button(this);
-              b.setText(label);
-              b.setAllCaps(false);
-              b.setTextSize(17);
-              b.setTextColor(color == ACCENT ? DARK : FG);
-              b.setBackground(shape(color, 14));
-              b.setStateListAnimator(null);
-              b.setMinWidth(0);
-              b.setMinimumWidth(0);
-              b.setPadding(0, 0, 0, 0);
-              b.setOnClickListener(v -> { v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); action.onClick(v); });
-              return b;
-          }
-
-          private android.widget.LinearLayout column() {
-              android.widget.LinearLayout c = new android.widget.LinearLayout(this);
-              c.setOrientation(android.widget.LinearLayout.VERTICAL);
-              return c;
-          }
-
-          private android.widget.LinearLayout row(android.widget.LinearLayout parent, int height, View... views) {
-              android.widget.LinearLayout r = new android.widget.LinearLayout(this);
-              r.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-              for (View v : views) {
-                  android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(0, -1, 1);
-                  p.setMargins(dp(3), dp(3), dp(3), dp(3));
-                  r.addView(v, p);
+              private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+              private android.graphics.drawable.GradientDrawable shape(int color, int radius) {
+                  android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+                  g.setColor(color); g.setCornerRadius(dp(radius)); return g;
               }
-              parent.addView(r, new android.widget.LinearLayout.LayoutParams(-1, dp(height)));
-              return r;
-          }
-
-          private void flex(android.widget.LinearLayout parent, View v) {
-              parent.addView(v, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
-          }
-
-          private Button hid(String label, int code) { return key(label, BG_KEY, v -> type(0, code)); }
-          private Button media(String label, int usage) { return key(label, BG_KEY, v -> exec.execute(() -> sendMedia(usage))); }
-
-          private void setupTabs() {
-              pages[0] = remotePage();
-              pages[1] = mousePage();
-              pages[2] = keyboardPage();
-              android.widget.FrameLayout content = findViewById(resId("id", "content"));
-              for (View p : pages) content.addView(p, -1, -1);
-              android.widget.LinearLayout tabs = findViewById(resId("id", "tabs"));
-              String[] names = {"الريموت", "الماوس", "الكيبورد"};
-              for (int i = 0; i < 3; i++) {
-                  final int n = i;
-                  tabButtons[i] = key(names[i], BG_KEY, v -> showPage(n));
-                  tabButtons[i].setTextSize(14);
-                  android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(0, dp(52), 1);
-                  p.setMargins(dp(3), dp(6), dp(3), 0);
-                  tabs.addView(tabButtons[i], p);
+              private Button key(String label, int color, View.OnClickListener action) {
+                  Button b = new Button(this);
+                  b.setText(label); b.setAllCaps(false); b.setTextSize(17);
+                  b.setTextColor(color == ACCENT ? DARK : FG);
+                  b.setBackground(shape(color, 14)); b.setStateListAnimator(null);
+                  b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(0, 0, 0, 0);
+                  b.setOnClickListener(v -> { v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); action.onClick(v); });
+                  return b;
               }
-              showPage(0);
-          }
-
-          private void showPage(int n) {
-              for (int i = 0; i < 3; i++) {
-                  pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
-                  tabButtons[i].setBackground(shape(i == n ? ACCENT : BG_KEY, 14));
-                  tabButtons[i].setTextColor(i == n ? DARK : FG);
+              private android.widget.LinearLayout column() {
+                  android.widget.LinearLayout c = new android.widget.LinearLayout(this);
+                  c.setOrientation(android.widget.LinearLayout.VERTICAL); return c;
               }
-              android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-              im.hideSoftInputFromWindow(pages[n].getWindowToken(), 0);
-          }
+              private android.widget.LinearLayout row(android.widget.LinearLayout parent, int height, View... views) {
+                  android.widget.LinearLayout r = new android.widget.LinearLayout(this);
+                  r.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  for (View v : views) {
+                      android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(0, -1, 1);
+                      p.setMargins(dp(3), dp(3), dp(3), dp(3));
+                      r.addView(v, p);
+                  }
+                  parent.addView(r, new android.widget.LinearLayout.LayoutParams(-1, dp(height)));
+                  return r;
+              }
+              private void flex(android.widget.LinearLayout parent, View v) {
+                  parent.addView(v, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
+              }
+              private Button hid(String label, int code) { return key(label, BG_KEY, v -> type(0, code)); }
+              private Button media(String label, int usage) { return key(label, BG_KEY, v -> exec.execute(() -> sendMedia(usage))); }
 
-          private View remotePage() {
-              android.widget.LinearLayout c = column();
-              row(c, 56, media("⏻ طاقة", 0x30), media("كتم", 0xE2), media("القائمة", 0x40));
-              flex(c, new View(this));
-              row(c, 72, new View(this), hid("▲", 0x52), new View(this));
-              row(c, 72, hid("◀", 0x50), key("OK", ACCENT, v -> type(0, 0x28)), hid("▶", 0x4F));
-              row(c, 72, new View(this), hid("▼", 0x51), new View(this));
-              flex(c, new View(this));
-              row(c, 60, media("رجوع", 0x224), media("الرئيسية", 0x223), media("⏯ تشغيل", 0xCD));
-              row(c, 60, media("صوت −", 0xEA), media("صوت +", 0xE9));
-              return c;
-          }
+              /** زر بشعار يوتيوب يفتح تطبيق YouTube مباشرة على أي Android TV */
+              private View youtubeButton() {
+                  android.widget.LinearLayout b = column();
+                  b.setGravity(android.view.Gravity.CENTER);
+                  b.setBackground(shape(BG_KEY, 14));
+                  b.setOnClickListener(v -> {
+                      v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                      openYoutube();
+                  });
+                  ImageView iv = new ImageView(this);
+                  iv.setImageResource(resId("drawable", "ic_youtube"));
+                  int s = dp(30);
+                  b.addView(iv, new android.widget.LinearLayout.LayoutParams(s, dp(21)));
+                  TextView t = new TextView(this);
+                  t.setText("يوتيوب"); t.setTextColor(ACCENT); t.setTextSize(12);
+                  b.addView(t);
+                  return b;
+              }
 
-          private View mousePage() {
-              android.widget.LinearLayout c = column();
-              android.widget.LinearLayout area = new android.widget.LinearLayout(this);
-              area.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-              TextView pad = new TextView(this);
-              pad.setText("اسحب لتحريك المؤشر\nالمس مرة للنقر");
-              pad.setGravity(android.view.Gravity.CENTER);
-              pad.setTextColor(0xFF9AA8C0);
-              pad.setBackground(shape(0xFF121826, 24));
-              TextView scroll = new TextView(this);
-              scroll.setText("▲\n\nتمرير\n\n▼");
-              scroll.setGravity(android.view.Gravity.CENTER);
-              scroll.setTextColor(ACCENT);
-              scroll.setBackground(shape(BG_KEY, 24));
-              area.addView(pad, new android.widget.LinearLayout.LayoutParams(0, -1, 1));
-              android.widget.LinearLayout.LayoutParams sp = new android.widget.LinearLayout.LayoutParams(dp(56), -1);
-              sp.leftMargin = dp(8);
-              area.addView(scroll, sp);
-              flex(c, area);
-              setupTouchpad(pad);
-              setupScroll(scroll);
+              /** يفتح البحث على التلفاز ثم يكتب YouTube ويضغط Enter لفتح التطبيق */
+              private void openYoutube() {
+                  if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+                  setStatus("جاري فتح يوتيوب...");
+                  exec.execute(() -> {
+                      sendMedia(0x221);            // AC Search -> زر البحث في Android TV
+                      sleep(800);
+                      typeStringNow("YouTube");    // كتابة عبر لوحة المفاتيح HID
+                      sleep(700);
+                      press(0, 0x28);              // Enter: تنفيذ البحث
+                      sleep(1100);
+                      press(0, 0x28);              // Enter: فتح نتيجة تطبيق YouTube
+                      setStatus("تم إرسال أمر فتح يوتيوب");
+                  });
+              }
+
+              private void setupTabs() {
+                  pages[0] = remotePage();
+                  pages[1] = mousePage();
+                  pages[2] = keyboardPage();
+                  android.widget.FrameLayout content = findViewById(resId("id", "content"));
+                  for (View p : pages) content.addView(p, -1, -1);
+                  android.widget.LinearLayout tabs = findViewById(resId("id", "tabs"));
+                  String[] names = {"الريموت", "الماوس", "الكيبورد"};
+                  for (int i = 0; i < 3; i++) {
+                      final int n = i;
+                      tabButtons[i] = key(names[i], BG_KEY, v -> showPage(n));
+                      tabButtons[i].setTextSize(14);
+                      android.widget.LinearLayout.LayoutParams p = new android.widget.LinearLayout.LayoutParams(0, dp(52), 1);
+                      p.setMargins(dp(3), dp(6), dp(3), 0);
+                      tabs.addView(tabButtons[i], p);
+                  }
+                  showPage(0);
+              }
+
+              private void showPage(int n) {
+                  for (int i = 0; i < 3; i++) {
+                      pages[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
+                      tabButtons[i].setBackground(shape(i == n ? ACCENT : BG_KEY, 14));
+                      tabButtons[i].setTextColor(i == n ? DARK : FG);
+                  }
+                  android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                  im.hideSoftInputFromWindow(pages[n].getWindowToken(), 0);
+              }
+
+              private View remotePage() {
+                  android.widget.LinearLayout c = column();
+                  row(c, 64, media("⏻ طاقة", 0x30), youtubeButton(), media("القائمة", 0x40));
+                  flex(c, new View(this));
+                  row(c, 72, new View(this), hid("▲", 0x52), new View(this));
+                  row(c, 72, hid("◀", 0x50), key("OK", ACCENT, v -> type(0, 0x28)), hid("▶", 0x4F));
+                  row(c, 72, new View(this), hid("▼", 0x51), new View(this));
+                  flex(c, new View(this));
+                  row(c, 60, media("رجوع", 0x224), media("الرئيسية", 0x223), media("⏯ تشغيل", 0xCD));
+                  row(c, 60, media("صوت −", 0xEA), media("صوت +", 0xE9), media("كتم", 0xE2));
+                  return c;
+              }
+
+              private View mousePage() {
+                  android.widget.LinearLayout c = column();
+                  android.widget.LinearLayout area = new android.widget.LinearLayout(this);
+                  area.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  TextView pad = new TextView(this);
+                  pad.setText("اسحب لتحريك المؤشر\nالمس مرة للنقر");
+                  pad.setGravity(android.view.Gravity.CENTER);
+                  pad.setTextColor(0xFF9AA8C0);
+                  pad.setBackground(shape(0xFF121826, 24));
+                  TextView scroll = new TextView(this);
+                  scroll.setText("▲\n\nتمرير\n\n▼");
+                  scroll.setGravity(android.view.Gravity.CENTER);
+                  scroll.setTextColor(ACCENT);
+                  scroll.setBackground(shape(BG_KEY, 24));
+                  area.addView(pad, new android.widget.LinearLayout.LayoutParams(0, -1, 1));
+                  android.widget.LinearLayout.LayoutParams sp = new android.widget.LinearLayout.LayoutParams(dp(56), -1);
+                  sp.leftMargin = dp(8);
+                  area.addView(scroll, sp);
+                  flex(c, area);
+                  setupTouchpad(pad);
+                  setupScroll(scroll);
                   TextView side = new TextView(this);
                   side.setText("◀   اسحب يميناً أو يساراً   ▶");
                   side.setGravity(android.view.Gravity.CENTER);
@@ -424,47 +593,40 @@ jobs:
                   side.setBackground(shape(BG_KEY, 24));
                   setupSideScroll(side);
                   row(c, 52, side);
-              row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
+                  row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
                   row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
-              return c;
-          }
+                  return c;
+              }
 
-          private void setupSideScroll(View bar) {
+              private void setupSideScroll(View bar) {
                   final float[] last = {0};
                   bar.setOnTouchListener((v, e) -> {
                       if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getX();
                       else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
                           float move = e.getX() - last[0];
-                          if (Math.abs(move) >= dp(40)) {
-                              last[0] = e.getX();
-                              type(0, move > 0 ? 0x4F : 0x50);
-                          }
+                          if (Math.abs(move) >= dp(40)) { last[0] = e.getX(); type(0, move > 0 ? 0x4F : 0x50); }
                       }
                       return true;
                   });
               }
 
               private void setupScroll(View bar) {
-              final float[] last = {0};
-              bar.setOnTouchListener((v, e) -> {
-                  if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getY();
-                  else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                      int steps = (int) ((last[0] - e.getY()) / dp(20));
-                      if (steps != 0) {
-                          last[0] = e.getY();
-                          sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) clamp(steps, -5, 5));
+                  final float[] last = {0};
+                  bar.setOnTouchListener((v, e) -> {
+                      if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getY();
+                      else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                          int steps = (int) ((last[0] - e.getY()) / dp(20));
+                          if (steps != 0) { last[0] = e.getY(); sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) clamp(steps, -5, 5)); }
                       }
-                  }
-                  return true;
-              });
-          }
+                      return true;
+                  });
+              }
 
               private View keyboardPage() {
                   android.widget.LinearLayout c = column();
                   kbBox = new android.widget.EditText(this);
                   kbBox.setHint("ما تكتبه أو تلصقه يظهر هنا");
-                  kbBox.setTextColor(FG);
-                  kbBox.setTextSize(18);
+                  kbBox.setTextColor(FG); kbBox.setTextSize(18);
                   kbBox.setHintTextColor(0xFF9AA8C0);
                   kbBox.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
                   kbBox.setBackground(shape(0xFF121826, 16));
@@ -497,10 +659,7 @@ jobs:
                   setStatus("تم لصق " + t.length() + " حرفاً");
               }
 
-              // writes on the TV and shows the same text in the box
-              private void write(String t) {
-                  kbBox.append(t);
-              }
+              private void write(String t) { kbBox.append(t); }
 
               private Button deleteKey() {
                   Button b = key("⌫", BG_KEY, v -> erase());
@@ -516,96 +675,95 @@ jobs:
               }
 
               private void drawKeyboard(android.widget.LinearLayout root) {
-              root.removeAllViews();
-              keyRow(root, "1 2 3 4 5 6 7 8 9 0");
-              if (kbArabic) {
-                  keyRow(root, "ض ص ث ق ف غ ع ه خ ح ج");
-                  keyRow(root, "ش س ي ب ل ا ت ن م ك ط");
-                  keyRow(root, "ذ ء ؤ ر ى ة و ز ظ د");
-                  keyRow(root, "أ إ آ ئ لا");
-              } else {
-                  keyRow(root, kbShift ? "Q W E R T Y U I O P" : "q w e r t y u i o p");
-                  keyRow(root, kbShift ? "A S D F G H J K L" : "a s d f g h j k l");
-                  keyRow(root, kbShift ? "Z X C V B N M" : "z x c v b n m");
-                  row(root, 50, key("⇧", BG_KEY, v -> { kbShift = !kbShift; drawKeyboard(root); }),
-                          text("."), text(","), text("-"), text("@"), text("/"));
+                  root.removeAllViews();
+                  keyRow(root, "1 2 3 4 5 6 7 8 9 0");
+                  if (kbArabic) {
+                      keyRow(root, "ض ص ث ق ف غ ع ه خ ح ج");
+                      keyRow(root, "ش س ي ب ل ا ت ن م ك ط");
+                      keyRow(root, "ذ ء ؤ ر ى ة و ز ظ د");
+                      keyRow(root, "أ إ آ ئ لا");
+                  } else {
+                      keyRow(root, kbShift ? "Q W E R T Y U I O P" : "q w e r t y u i o p");
+                      keyRow(root, kbShift ? "A S D F G H J K L" : "a s d f g h j k l");
+                      keyRow(root, kbShift ? "Z X C V B N M" : "z x c v b n m");
+                      row(root, 50, key("⇧", BG_KEY, v -> { kbShift = !kbShift; drawKeyboard(root); }),
+                              text("."), text(","), text("-"), text("@"), text("/"));
+                  }
+                  row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
+                          key("مسافة", BG_KEY, v -> write(" ")), deleteKey(), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
+                  row(root, 46, key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)), hid("▲", 0x52), key("OK", BG_KEY, v -> type(0, 0x28)));
+                  row(root, 46, hid("◀", 0x50), hid("▼", 0x51), hid("▶", 0x4F));
               }
-              row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
-                      key("مسافة", BG_KEY, v -> write(" ")), deleteKey(), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
-              row(root, 46, key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)), hid("▲", 0x52), key("OK", BG_KEY, v -> type(0, 0x28)));
-              row(root, 46, hid("◀", 0x50), hid("▼", 0x51), hid("▶", 0x4F));
-          }
 
-          private Button text(String s) { return key(s, BG_KEY, v -> write(s)); }
+              private Button text(String s) { return key(s, BG_KEY, v -> write(s)); }
 
-          private void keyRow(android.widget.LinearLayout root, String labels) {
-              String[] names = labels.split(" ");
-              View[] keys = new View[names.length];
-              for (int i = 0; i < names.length; i++) {
-                  keys[i] = text(names[i]);
-                  ((Button) keys[i]).setTextSize(19);
+              private void keyRow(android.widget.LinearLayout root, String labels) {
+                  String[] names = labels.split(" ");
+                  View[] keys = new View[names.length];
+                  for (int i = 0; i < names.length; i++) {
+                      keys[i] = text(names[i]);
+                      ((Button) keys[i]).setTextSize(19);
+                  }
+                  android.widget.LinearLayout r = row(root, 50, keys);
+                  for (View k : keys) ((android.widget.LinearLayout.LayoutParams) k.getLayoutParams()).setMargins(dp(1), dp(3), dp(1), dp(3));
+                  r.requestLayout();
               }
-              android.widget.LinearLayout r = row(root, 50, keys);
-              for (View k : keys) ((android.widget.LinearLayout.LayoutParams) k.getLayoutParams()).setMargins(dp(1), dp(3), dp(1), dp(3));
-              r.requestLayout();
-          }
 
-          // ---- text to key presses ----
-          // returns {modifier, code} or null when the character has no key
-          private int[] keyFor(char ch) {
-              if (ch >= 'a' && ch <= 'z') return new int[]{0, 0x04 + ch - 'a'};
-              if (ch >= 'A' && ch <= 'Z') return new int[]{MOD_SHIFT, 0x04 + ch - 'A'};
-              if (ch >= '1' && ch <= '9') return new int[]{0, 0x1E + ch - '1'};
-              String arabic = "ضصثقفغعهخحجدشسيبلاتنمكطئءؤرىةوزظذ";
-              int[] codes = {0x14,0x1A,0x08,0x15,0x17,0x1C,0x18,0x0C,0x12,0x13,0x2F,0x30,0x04,0x16,0x07,0x09,0x0A,0x0B,0x0D,0x0E,0x0F,0x33,0x34,0x1D,0x1B,0x06,0x19,0x11,0x10,0x36,0x37,0x38,0x35};
-              int i = arabic.indexOf(ch);
-              if (i >= 0) return new int[]{0, codes[i]};
-              switch (ch) {
-                  case '0': return new int[]{0, 0x27};
-                  case ' ': return new int[]{0, 0x2C};
-                  case '\n': return new int[]{0, 0x28};
-                  case '.': return new int[]{0, 0x37};
-                  case ',': return new int[]{0, 0x36};
-                  case '-': return new int[]{0, 0x2D};
-                  case '/': return new int[]{0, 0x38};
-                  case '@': return new int[]{MOD_SHIFT, 0x1F};
-                  case '!': return new int[]{MOD_SHIFT, 0x1E};
-                  case '?': return new int[]{MOD_SHIFT, 0x38};
-                  case ':': return new int[]{MOD_SHIFT, 0x33};
-                  case '_': return new int[]{MOD_SHIFT, 0x2D};
-                  case 'أ': return new int[]{MOD_SHIFT, 0x0B};
-                  case 'إ': return new int[]{MOD_SHIFT, 0x1C};
-                  case 'آ': return new int[]{MOD_SHIFT, 0x11};
-                  default: return null;
+              // ---- text to key presses ----
+              private int[] keyFor(char ch) {
+                  if (ch >= 'a' && ch <= 'z') return new int[]{0, 0x04 + ch - 'a'};
+                  if (ch >= 'A' && ch <= 'Z') return new int[]{MOD_SHIFT, 0x04 + ch - 'A'};
+                  if (ch >= '1' && ch <= '9') return new int[]{0, 0x1E + ch - '1'};
+                  String arabic = "ضصثقفغعهخحجدشسيبلاتنمكطئءؤرىةوزظذ";
+                  int[] codes = {0x14,0x1A,0x08,0x15,0x17,0x1C,0x18,0x0C,0x12,0x13,0x2F,0x30,0x04,0x16,0x07,0x09,0x0A,0x0B,0x0D,0x0E,0x0F,0x33,0x34,0x1D,0x1B,0x06,0x19,0x11,0x10,0x36,0x37,0x38,0x35};
+                  int i = arabic.indexOf(ch);
+                  if (i >= 0) return new int[]{0, codes[i]};
+                  switch (ch) {
+                      case '0': return new int[]{0, 0x27};
+                      case ' ': return new int[]{0, 0x2C};
+                      case '\n': return new int[]{0, 0x28};
+                      case '.': return new int[]{0, 0x37};
+                      case ',': return new int[]{0, 0x36};
+                      case '-': return new int[]{0, 0x2D};
+                      case '/': return new int[]{0, 0x38};
+                      case '@': return new int[]{MOD_SHIFT, 0x1F};
+                      case '!': return new int[]{MOD_SHIFT, 0x1E};
+                      case '?': return new int[]{MOD_SHIFT, 0x38};
+                      case ':': return new int[]{MOD_SHIFT, 0x33};
+                      case '_': return new int[]{MOD_SHIFT, 0x2D};
+                      case 'أ': return new int[]{MOD_SHIFT, 0x0B};
+                      case 'إ': return new int[]{MOD_SHIFT, 0x1C};
+                      case 'آ': return new int[]{MOD_SHIFT, 0x11};
+                      default: return null;
+                  }
               }
-          }
 
-          private void sendText(String s) {
-              if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
-              exec.execute(() -> {
-                  int skipped = 0;
+              private void typeStringNow(String s) {
                   for (char ch : s.toCharArray()) {
                       int[] k = keyFor(ch);
-                      if (k == null) { skipped++; continue; }
-                      press(k[0], k[1]);
+                      if (k != null) press(k[0], k[1]);
                   }
-                  if (skipped > 0) setStatus("تم تخطي " + skipped + " من الرموز غير المدعومة");
-              });
-          }
+              }
 
-          private void press(int modifier, int code) {
-              sendKeyRaw((byte) modifier, (byte) code);
-              sleep(20);
-              sendKeyRaw((byte) 0, (byte) 0);
-              sleep(15);
-          }
+              private void sendText(String s) {
+                  if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+                  exec.execute(() -> {
+                      int skipped = 0;
+                      for (char ch : s.toCharArray()) {
+                          int[] k = keyFor(ch);
+                          if (k == null) { skipped++; continue; }
+                          press(k[0], k[1]);
+                      }
+                      if (skipped > 0) setStatus("تم تخطي " + skipped + " من الرموز غير المدعومة");
+                  });
+              }
 
-          private void type(int modifier, int code) {
-              if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
-              exec.execute(() -> press(modifier, code));
-          }
+              private void type(int modifier, int code) {
+                  if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+                  exec.execute(() -> press(modifier, code));
+              }
 
-          private void setupTouchpad(View pad) {
+              private void setupTouchpad(View pad) {
                   pad.setOnTouchListener((v, event) -> {
                       switch (event.getActionMasked()) {
                           case MotionEvent.ACTION_DOWN:
@@ -632,40 +790,41 @@ jobs:
               }
 
               private void showConnectPanel(boolean show) {
-              ui.post(() -> findViewById(resId("id", "connect_panel")).setVisibility(show ? View.VISIBLE : View.GONE));
-          }
-          @Override
-              public void onBackPressed() {
-                  moveTaskToBack(true);
+                  ui.post(() -> findViewById(resId("id", "connect_panel")).setVisibility(show ? View.VISIBLE : View.GONE));
               }
 
+              @Override public void onBackPressed() { moveTaskToBack(true); }
+
               public static class KeepService extends android.app.Service {
-                  @Override public android.os.IBinder onBind(android.content.Intent i) { return null; }
-                  @Override public int onStartCommand(android.content.Intent i, int flags, int id) {
+                  @Override public android.os.IBinder onBind(Intent i) { return null; }
+                  @Override public int onStartCommand(Intent i, int flags, int id) {
                       getSystemService(android.app.NotificationManager.class).createNotificationChannel(
                               new android.app.NotificationChannel("remote", "ريموت", android.app.NotificationManager.IMPORTANCE_LOW));
                       startForeground(1, new android.app.Notification.Builder(this, "remote")
                               .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                               .setContentTitle("ريموت التلفاز يعمل")
                               .setContentIntent(android.app.PendingIntent.getActivity(this, 0,
-                                      new android.content.Intent(this, MainActivity.class), android.app.PendingIntent.FLAG_IMMUTABLE))
+                                      new Intent(this, MainActivity.class), android.app.PendingIntent.FLAG_IMMUTABLE))
                               .build());
                       return START_NOT_STICKY;
                   }
               }
+
               private int resId(String type, String name) { return getResources().getIdentifier(name, type, getPackageName()); }
               private void setStatus(String s) { ui.post(() -> status.setText(s)); }
 
               @Override
               protected void onDestroy() {
                   super.onDestroy();
+                  try { unregisterReceiver(btReceiver); } catch (Exception ignored) {}
+                  if (adapter != null && adapter.isDiscovering()) adapter.cancelDiscovery();
                   try {
                       if (hidDevice != null && hostDevice != null) hidDevice.disconnect(hostDevice);
                       if (hidDevice != null) hidDevice.unregisterApp();
                       if (adapter != null && hidDevice != null) adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice);
                   } catch (Exception ignored) {}
                   exec.shutdownNow();
-                  stopService(new android.content.Intent(this, KeepService.class));
+                  stopService(new Intent(this, KeepService.class));
               }
           }
           EOF

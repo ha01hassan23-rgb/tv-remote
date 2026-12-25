@@ -481,8 +481,7 @@ jobs:
 
               private void erase() {
                   int n = kbBox.length();
-                  if (n == 0) return;  // an empty Backspace acts as Back on the TV
-                  kbBox.getText().delete(n - 1, n);
+                  if (n > 0) kbBox.getText().delete(n - 1, n);  // the box may differ from the TV, so always send
                   type(0, 0x2A);
               }
 
@@ -503,7 +502,8 @@ jobs:
               }
               row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
                       key("مسافة", BG_KEY, v -> write(" ")), key("⌫", BG_KEY, v -> erase()), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
-              row(root, 42, key("تبديل لغة التلفاز", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
+              row(root, 46, hid("◀", 0x50), hid("▲", 0x52), hid("▼", 0x51), hid("▶", 0x4F),
+                          key("OK", BG_KEY, v -> type(0, 0x28)), key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)));
           }
 
           private Button text(String s) { return key(s, BG_KEY, v -> write(s)); }

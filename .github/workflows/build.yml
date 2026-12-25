@@ -574,18 +574,28 @@ jobs:
                   pad.setGravity(android.view.Gravity.CENTER);
                   pad.setTextColor(0xFF9AA8C0);
                   pad.setBackground(shape(0xFF121826, 24));
-                  TextView scroll = new TextView(this);
-                  scroll.setText("▲\n\nتمرير\n\n▼");
-                  scroll.setGravity(android.view.Gravity.CENTER);
-                  scroll.setTextColor(ACCENT);
-                  scroll.setBackground(shape(BG_KEY, 24));
+                  android.widget.LinearLayout scroll = new android.widget.LinearLayout(this);
+                  scroll.setOrientation(android.widget.LinearLayout.VERTICAL);
+                  TextView up = new TextView(this);
+                  up.setText("▲\nأعلى");
+                  up.setGravity(android.view.Gravity.CENTER);
+                  up.setTextColor(ACCENT);
+                  up.setBackground(shape(BG_KEY, 18));
+                  TextView down = new TextView(this);
+                  down.setText("أسفل\n▼");
+                  down.setGravity(android.view.Gravity.CENTER);
+                  down.setTextColor(ACCENT);
+                  down.setBackground(shape(BG_KEY, 18));
+                  scroll.addView(up, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
+                  scroll.addView(down, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
                   area.addView(pad, new android.widget.LinearLayout.LayoutParams(0, -1, 1));
                   android.widget.LinearLayout.LayoutParams sp = new android.widget.LinearLayout.LayoutParams(dp(56), -1);
                   sp.leftMargin = dp(8);
                   area.addView(scroll, sp);
                   flex(c, area);
                   setupTouchpad(pad);
-                  setupScroll(scroll);
+                  setupScroll(up, 3);
+                  setupScroll(down, -3);
                   TextView side = new TextView(this);
                   side.setText("◀   اسحب يميناً أو يساراً   ▶");
                   side.setGravity(android.view.Gravity.CENTER);
@@ -610,13 +620,29 @@ jobs:
                   });
               }
 
-              private void setupScroll(View bar) {
-                  final float[] last = {0};
+              /** ضغط فقط: الجزء العلوي يمرّر للأعلى، والسفلي للأسفل (استمرار التمرير مع الضغط المطوّل) */
+              private void setupScroll(final View bar, final int wheel) {
+                  final Runnable[] repeat = new Runnable[1];
+                  final Handler h = new Handler(Looper.getMainLooper());
+                  final TextView label = (bar instanceof TextView) ? (TextView) bar : null;
                   bar.setOnTouchListener((v, e) -> {
-                      if (e.getActionMasked() == MotionEvent.ACTION_DOWN) last[0] = e.getY();
-                      else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                          int steps = (int) ((last[0] - e.getY()) / dp(20));
-                          if (steps != 0) { last[0] = e.getY(); sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) clamp(steps, -5, 5)); }
+                      int action = e.getActionMasked();
+                      if (action == MotionEvent.ACTION_DOWN) {
+                          sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
+                          if (label != null) { label.setBackground(shape(ACCENT, 18)); label.setTextColor(DARK); }
+                          repeat[0] = new Runnable() {
+                              @Override public void run() {
+                                  sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
+                                  h.postDelayed(this, 110);
+                              }
+                          };
+                          h.postDelayed(repeat[0], 240);
+                          return true;
+                      } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                          if (repeat[0] != null) h.removeCallbacks(repeat[0]);
+                          repeat[0] = null;
+                          if (label != null) { label.setBackground(shape(BG_KEY, 18)); label.setTextColor(ACCENT); }
+                          return true;
                       }
                       return true;
                   });

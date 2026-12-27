@@ -432,7 +432,7 @@ jobs:
                   int ix = Math.round(dx), iy = Math.round(dy);
                   while (ix != 0 || iy != 0) {
                       int sx = clamp(ix, -127, 127), sy = clamp(iy, -127, 127);
-                      sendMouse((byte)0, (byte)sx, (byte)sy, (byte)0);
+                      sendMouse(heldButtons, (byte)sx, (byte)sy, (byte)0);
                       ix -= sx; iy -= sy;
                   }
               }
@@ -830,17 +830,40 @@ jobs:
                   exec.execute(() -> press(modifier, code));
               }
 
+              private volatile byte heldButtons = 0;
+
+              /** لمسة = نقر. ضغط مطول دون تحريك = إمساك، ثم اسحب، وارفع إصبعك للإفلات */
               private void setupTouchpad(View pad) {
+                  final Runnable hold = () -> {
+                      if (!wifiOn && hostDevice == null) return;
+                      // 4 = إمساك عبر الواي فاي، 1 = الزر الأيسر عبر البلوتوث
+                      heldButtons = (byte) (wifiOn ? 4 : 1);
+                      sendMouse(heldButtons, (byte) 0, (byte) 0, (byte) 0);
+                      pad.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                      pad.setBackground(shape(0xFF1D3B3A, 24));
+                  };
                   pad.setOnTouchListener((v, event) -> {
                       switch (event.getActionMasked()) {
                           case MotionEvent.ACTION_DOWN:
-                              lastX = event.getX(); lastY = event.getY(); downX = lastX; downY = lastY; lastTapTime = System.currentTimeMillis(); return true;
+                              lastX = event.getX(); lastY = event.getY(); downX = lastX; downY = lastY; lastTapTime = System.currentTimeMillis();
+                              ui.postDelayed(hold, 500);
+                              return true;
                           case MotionEvent.ACTION_MOVE:
+                              if (Math.abs(event.getX() - downX) > 15 || Math.abs(event.getY() - downY) > 15) ui.removeCallbacks(hold);
                               float dx = event.getX() - lastX, dy = event.getY() - lastY; lastX = event.getX(); lastY = event.getY();
                               sendMouseMove(dx, dy); return true;
                           case MotionEvent.ACTION_UP:
-                              float tdx = Math.abs(event.getX() - downX), tdy = Math.abs(event.getY() - downY);
-                              if (tdx < 15 && tdy < 15 && (System.currentTimeMillis() - lastTapTime) < 250) clickLeft();
+                          case MotionEvent.ACTION_CANCEL:
+                              ui.removeCallbacks(hold);
+                              if (heldButtons != 0) {
+                                  heldButtons = 0;
+                                  sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) 0);
+                                  pad.setBackground(shape(0xFF121826, 24));
+                                  return true;
+                              }
+                              if (event.getActionMasked() == MotionEvent.ACTION_UP
+                                      && Math.abs(event.getX() - downX) < 15 && Math.abs(event.getY() - downY) < 15
+                                      && System.currentTimeMillis() - lastTapTime < 250) clickLeft();
                               return true;
                       }
                       return false;
@@ -1255,6 +1278,8 @@ jobs:
                   if (wheel != 0) scroll(wheel > 0);
                   if ((buttons & 1) != 0 && (lastButtons & 1) == 0) click();
                   if ((buttons & 2) != 0 && (lastButtons & 2) == 0) performGlobalAction(GLOBAL_ACTION_BACK);
+                  if ((buttons & 4) != 0 && (lastButtons & 4) == 0) { holdX = x; holdY = y; }
+                  if ((buttons & 4) == 0 && (lastButtons & 4) != 0) release();
                   lastButtons = buttons;
               }
 
@@ -1268,15 +1293,50 @@ jobs:
                       AccessibilityNodeInfo found = nodeAt(n.getChild(i), scrollable);
                       if (found != null) return found;
                   }
-                  return (scrollable ? n.isScrollable() : n.isClickable()) ? n : null;
+                  return (scrollable ? n.isScrollable() : n.isClickable() || n.isFocusable()) ? n : null;
               }
 
               private void click() {
                   AccessibilityNodeInfo n = nodeAt(getRootInActiveWindow(), false);
-                  if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+                  if (n != null) {
+                      // تطبيقات التلفاز: نحدد العنصر ثم نضغط OK كما يفعل الريموت
+                      boolean focused = n.isFocused() || n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                      if (focused && Build.VERSION.SDK_INT >= 33) {
+                          ui.postDelayed(() -> performGlobalAction(20), 120);
+                          return;
+                      }
+                      if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+                  }
                   Path path = new Path();
                   path.moveTo(x, y);
                   gesture(path, 60);
+              }
+
+              private int holdX, holdY;
+
+              // رفع الإصبع بعد الإمساك: بلا تحريك = ضغطة مطولة، مع تحريك = سحب وإفلات
+              private void release() {
+                  Path start = new Path();
+                  start.moveTo(holdX, holdY);
+                  if (Math.abs(x - holdX) < 30 && Math.abs(y - holdY) < 30) {
+                      AccessibilityNodeInfo n = nodeAt(getRootInActiveWindow(), false);
+                      if (n != null) {
+                          n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                          if (n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return;
+                      }
+                      gesture(start, 900);
+                      return;
+                  }
+                  final GestureDescription.StrokeDescription press = new GestureDescription.StrokeDescription(start, 0, 700, true);
+                  final Path move = new Path();
+                  move.moveTo(holdX, holdY);
+                  move.lineTo(x, y);
+                  dispatchGesture(new GestureDescription.Builder().addStroke(press).build(), new GestureResultCallback() {
+                      @Override public void onCompleted(GestureDescription d) {
+                          dispatchGesture(new GestureDescription.Builder()
+                                  .addStroke(press.continueStroke(move, 0, 600, false)).build(), null, null);
+                      }
+                  }, null);
               }
 
               private void scroll(boolean up) {

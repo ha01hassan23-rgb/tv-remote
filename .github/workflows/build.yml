@@ -63,7 +63,10 @@ jobs:
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="vertical" android:layoutDirection="rtl" android:padding="12dp" android:background="#0B0F17">
-            <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#5EEAD4" android:textSize="15sp" android:padding="6dp" android:text="اضغط تفعيل ثم بحث أو اتصال"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+              <Button android:id="@+id/btn_mode" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAllCaps="false" android:text="🔵 بلوتوث"/>
+              <TextView android:id="@+id/status" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:gravity="center" android:textColor="#5EEAD4" android:textSize="15sp" android:padding="6dp" android:text="اضغط تفعيل ثم بحث أو اتصال"/>
+            </LinearLayout>
             <LinearLayout android:id="@+id/connect_panel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
               <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
                 <Button android:id="@+id/btn_register" android:text="تفعيل" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
@@ -200,6 +203,9 @@ jobs:
                   registerBtReceiver();
                   findViewById(resId("id", "btn_wifi")).setOnClickListener(v -> wifiDialog());
                   setupTabs();
+                  View mode = findViewById(resId("id", "btn_mode"));
+                  mode.setOnClickListener(v -> switchMode());
+                  mode.setOnLongClickListener(v -> { wifiDialog(); return true; });
                   loadBondedDevices();
               }
 
@@ -656,12 +662,12 @@ jobs:
                   bar.setOnTouchListener((v, e) -> {
                       int action = e.getActionMasked();
                       if (action == MotionEvent.ACTION_DOWN) {
-                          sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
+                          scrollStep(wheel);
                           if (label != null) { label.setBackground(shape(ACCENT, 18)); label.setTextColor(DARK); }
                           repeat[0] = new Runnable() {
                               @Override public void run() {
-                                  sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
-                                  h.postDelayed(this, 110);
+                                  scrollStep(wheel);
+                                  h.postDelayed(this, wifiOn ? 220 : 110);
                               }
                           };
                           h.postDelayed(repeat[0], 240);
@@ -674,6 +680,12 @@ jobs:
                       }
                       return true;
                   });
+              }
+
+              /** البلوتوث: عجلة الماوس. الواي فاي: سهم أعلى أو أسفل لأن تطبيقات التلفاز تستجيب له */
+              private void scrollStep(int wheel) {
+                  if (wifiOn) type(0, wheel > 0 ? 0x52 : 0x51);
+                  else sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
               }
 
               private View keyboardPage() {
@@ -858,6 +870,19 @@ jobs:
                   }
               };
 
+              /** التبديل بين الواي فاي والبلوتوث */
+              private void switchMode() {
+                  if (wifiOn) {
+                      wifiClose();
+                      showConnectPanel(hostDevice == null);
+                      setStatus(hostDevice != null ? "متصل عبر البلوتوث" : "البلوتوث: اضغط تفعيل ثم اتصال");
+                      return;
+                  }
+                  android.content.SharedPreferences sp = getSharedPreferences("wifi", MODE_PRIVATE);
+                  String ip = sp.getString("ip", ""), pin = sp.getString("pin", "");
+                  if (ip.isEmpty() || pin.isEmpty()) wifiDialog(); else wifiConnect(ip, pin);
+              }
+
               private void wifiDialog() {
                   android.content.SharedPreferences sp = getSharedPreferences("wifi", MODE_PRIVATE);
                   android.widget.LinearLayout box = column();
@@ -897,7 +922,7 @@ jobs:
                           java.io.OutputStream out = sock.getOutputStream();
                           java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(sock.getInputStream()));
                           out.write(("PIN " + pin + "\n").getBytes());
-                          if (!"OK".equals(in.readLine())) { setStatus("رمز الاقتران غير صحيح"); sock.close(); return; }
+                          if (!"OK".equals(in.readLine())) { showConnectPanel(true); setStatus("رمز الاقتران غير صحيح"); sock.close(); return; }
                           wifiSocket = sock;
                           wifiOut = out;
                           wifiOn = true;
@@ -906,6 +931,7 @@ jobs:
                           setStatus("متصل عبر الواي فاي");
                           while (in.readLine() != null) { }
                       } catch (Exception e) {
+                          if (wifiSocket != sock) showConnectPanel(true);
                           if (wifiSocket != sock) setStatus("تعذر الاتصال: تأكد من العنوان وأن الجهازين على نفس الشبكة");
                       }
                       try { sock.close(); } catch (Exception ignored) {}
@@ -961,7 +987,12 @@ jobs:
               }
 
               private int resId(String type, String name) { return getResources().getIdentifier(name, type, getPackageName()); }
-              private void setStatus(String s) { ui.post(() -> status.setText(s)); }
+              private void setStatus(String s) {
+                  ui.post(() -> {
+                      status.setText(s);
+                      ((Button) findViewById(resId("id", "btn_mode"))).setText(wifiOn ? "📶 واي فاي" : "🔵 بلوتوث");
+                  });
+              }
 
               @Override
               protected void onDestroy() {

@@ -28,13 +28,22 @@ jobs:
           cat > build.gradle <<'EOF'
           plugins { id 'com.android.application' version '8.5.2' }
           android {
+              signingConfigs {
+                  fixed {
+                      storeFile file('app.jks')
+                      storePassword 'tvremote'
+                      keyAlias 'tvremote'
+                      keyPassword 'tvremote'
+                  }
+              }
+              buildTypes { debug { signingConfig signingConfigs.fixed } }
               namespace 'com.example.tvremote'
               compileSdk 34
               defaultConfig {
                   applicationId 'com.example.tvremote'
                   minSdk 28
                   targetSdk 33
-                  versionCode 1
+                  versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
                   versionName '1.0'
               }
           }
@@ -859,6 +868,12 @@ jobs:
               }
           }
           EOF
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Secret KEYSTORE_B64 is missing"; exit 1; fi
+          echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > app.jks
       - name: Build
         run: gradle assembleDebug
       - name: Publish APK

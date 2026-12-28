@@ -72,6 +72,7 @@ jobs:
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="vertical" android:layoutDirection="rtl" android:padding="12dp" android:background="#0B0F17">
             <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#5EEAD4" android:textSize="15sp" android:padding="6dp" android:text="اضغط تفعيل ثم بحث أو اتصال"/>
+            <Button android:id="@+id/btn_reconnect" android:text="🔄 إعادة الاتصال" android:layout_width="match_parent" android:layout_height="wrap_content"/>
             <LinearLayout android:id="@+id/connect_panel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
               <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
                 <Button android:id="@+id/btn_register" android:text="تفعيل" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
@@ -203,6 +204,7 @@ jobs:
                   findViewById(resId("id", "btn_scan")).setOnClickListener(v -> scanDevices());
                   findViewById(resId("id", "btn_connect")).setOnClickListener(v -> connectSelected());
                   list.setOnItemClickListener((p, v, pos, id) -> pickDevice(pos));
+                  findViewById(resId("id", "btn_reconnect")).setOnClickListener(v -> reconnect());
 
                   registerBtReceiver();
                   setupTabs();
@@ -354,6 +356,42 @@ jobs:
                   }
               }
 
+              // ---------- إعادة الاتصال ----------
+              private boolean appRegistered = false;
+              private BluetoothDevice pending;
+
+              private void reconnect() {
+                  showConnectPanel(true);
+                  if (adapter == null || !adapter.isEnabled()) { setStatus("يرجى تفعيل البلوتوث أولاً"); return; }
+                  if (!hasConnectPerm()) { requestPermissionsIfNeeded(); return; }
+                  BluetoothDevice target = hostDevice;
+                  if (target == null && selected >= 0 && selected < devices.size()) target = devices.get(selected);
+                  if (target == null) {
+                      String last = getPreferences(MODE_PRIVATE).getString("last", null);
+                      try {
+                          for (BluetoothDevice d : adapter.getBondedDevices())
+                              if (d.getAddress().equals(last)) target = d;
+                      } catch (SecurityException ignored) {}
+                  }
+                  pending = target;
+                  // إعادة تسجيل HID من الصفر بدل إغلاق التطبيق
+                  try {
+                      if (hidDevice != null) {
+                          if (hostDevice != null) hidDevice.disconnect(hostDevice);
+                          hidDevice.unregisterApp();
+                          adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice);
+                      }
+                  } catch (Exception ignored) {}
+                  hidDevice = null; hostDevice = null; appRegistered = false;
+                  ui.postDelayed(this::registerHid, 600);
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  // أندرويد يلغي تسجيل HID أحياناً عند خروجك من التطبيق
+                  if (hidDevice != null && !appRegistered) reconnect();
+              }
+
               // ---------- HID ----------
               private void registerHid() {
                   startForegroundService(new Intent(this, KeepService.class));
@@ -384,11 +422,18 @@ jobs:
 
               private final BluetoothHidDevice.Callback callback = new BluetoothHidDevice.Callback() {
                   @Override public void onAppStatusChanged(BluetoothDevice d, boolean registered) {
+                      appRegistered = registered;
+                      if (!registered) { hostDevice = null; showConnectPanel(true); }
+                      else if (pending != null) {
+                          BluetoothDevice t = pending; pending = null;
+                          try { hidDevice.connect(t); } catch (Exception ignored) {}
+                      }
                       setStatus(registered ? "HID جاهز. اختر التلفاز واضغط اتصال." : "HID غير مسجل");
                   }
                   @Override public void onConnectionStateChanged(BluetoothDevice device, int state) {
                       if (state == BluetoothProfile.STATE_CONNECTED) {
                           hostDevice = device;
+                          getPreferences(MODE_PRIVATE).edit().putString("last", device.getAddress()).apply();
                           showConnectPanel(false);
                           setStatus("متصل بـ " + safeName(device) + " - يمكنك التحكم الآن");
                       } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
@@ -739,7 +784,14 @@ jobs:
 
               private void type(int modifier, int code) {
                   if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
-                  exec.execute(() -> press(modifier, code));
+                  exec.execute(() -> {
+                      // 0x52 فوق، 0x51 تحت، 0x50 يسار، 0x4F يمين
+                      if (code == 0x52) sendMedia(0x42);
+                      else if (code == 0x51) sendMedia(0x43);
+                      else if (code == 0x50) sendMedia(0x44);
+                      else if (code == 0x4F) sendMedia(0x45);
+                      else press(modifier, code);
+                  });
               }
 
               private TextView padView;
@@ -826,6 +878,7 @@ jobs:
                       hidDevice.sendReport(hostDevice, 3, new byte[]{(byte) usage, (byte) (usage >> 8)});
                       sleep(30);
                       hidDevice.sendReport(hostDevice, 3, new byte[]{0, 0});
+                      sleep(15);
                   } catch (SecurityException ignored) {}
               }
 

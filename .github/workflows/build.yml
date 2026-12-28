@@ -614,7 +614,7 @@ jobs:
                   row(c, 72, hid("◀", 0x50), key("OK", ACCENT, v -> type(0, 0x28)), hid("▶", 0x4F));
                   row(c, 72, new View(this), hid("▼", 0x51), new View(this));
                   flex(c, new View(this));
-                  row(c, 60, media("رجوع", 0x224), media("الرئيسية", 0x223), media("⏯ تشغيل", 0xCD));
+                  row(c, 60, media("رجوع", 0x224), media("الرئيسية", 0x223));
                   row(c, 60, media("صوت −", 0xEA), media("صوت +", 0xE9), media("كتم", 0xE2));
                   return c;
               }
@@ -666,8 +666,7 @@ jobs:
                       }
                   });
                   row(c, 48, key("لصق وإرسال", ACCENT, v -> pasteAndSend()),
-                          key("إعادة إرسال", BG_KEY, v -> sendText(kbBox.getText().toString())),
-                          key("مسح الخانة", BG_KEY, v -> kbBox.setText("")));
+                          key("إعادة إرسال", BG_KEY, v -> sendText(kbBox.getText().toString())));
                   android.widget.LinearLayout keys = column();
                   c.addView(keys);
                   kbBox.setMinimumHeight(dp(56));
@@ -687,8 +686,28 @@ jobs:
               private void write(String t) { kbBox.append(t); }
 
               private Button deleteKey() {
-                  Button b = key("⌫", BG_KEY, v -> erase());
-                  b.setOnLongClickListener(v -> { type(0, 0x2A); return true; });
+                  Button b = key("⌫", BG_KEY, v -> {});
+                  final Runnable repeat = new Runnable() {
+                      @Override public void run() {
+                          if (!b.isPressed() || !b.isAttachedToWindow()) return;
+                          if (kbBox.length() > 0) erase(); else type(0, 0x2A);
+                          ui.postDelayed(this, 80);
+                      }
+                  };
+                  // ضغطة: حرف واحد. استمرار الضغط: حذف متواصل
+                  b.setOnTouchListener((v, e) -> {
+                      int a = e.getActionMasked();
+                      if (a == MotionEvent.ACTION_DOWN) {
+                          v.setPressed(true);
+                          v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                          erase();
+                          ui.postDelayed(repeat, 400);
+                      } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                          v.setPressed(false);
+                          ui.removeCallbacks(repeat);
+                      }
+                      return true;
+                  });
                   return b;
               }
 
@@ -715,9 +734,8 @@ jobs:
                               text("."), text(","), text("-"), text("@"), text("/"));
                   }
                   row(root, 50, key(kbArabic ? "EN" : "عربي", BG_KEY, v -> { kbArabic = !kbArabic; kbShift = false; drawKeyboard(root); }),
-                          key("مسافة", BG_KEY, v -> write(" ")), deleteKey(), key("⏎ بحث", ACCENT, v -> type(0, 0x28)));
-                  row(root, 46, key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)), hid("▲", 0x52), key("OK", BG_KEY, v -> type(0, 0x28)));
-                  row(root, 46, hid("◀", 0x50), hid("▼", 0x51), hid("▶", 0x4F));
+                          key("مسافة", BG_KEY, v -> write(" ")), deleteKey());
+                  row(root, 46, key("🌐", BG_KEY, v -> type(MOD_CTRL, 0x2C)), key("OK", BG_KEY, v -> type(0, 0x28)));
               }
 
               private Button text(String s) { return key(s, BG_KEY, v -> write(s)); }

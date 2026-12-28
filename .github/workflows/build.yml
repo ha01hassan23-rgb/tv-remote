@@ -432,12 +432,12 @@ jobs:
                   int ix = Math.round(dx), iy = Math.round(dy);
                   while (ix != 0 || iy != 0) {
                       int sx = clamp(ix, -127, 127), sy = clamp(iy, -127, 127);
-                      sendMouse(heldButtons, (byte)sx, (byte)sy, (byte)0);
+                      sendMouse((byte)0, (byte)sx, (byte)sy, (byte)0);
                       ix -= sx; iy -= sy;
                   }
               }
               private int clamp(int v, int min, int max) { return v < min ? min : (v > max ? max : v); }
-              private void clickLeft() { sendMouse((byte)0x01, (byte)0,(byte)0,(byte)0); sleep(40); sendMouse((byte)0,(byte)0,(byte)0,(byte)0); }
+              private void clickLeft() { if (wifiOn) { type(0, 0x28); return; } sendMouse((byte)0x01, (byte)0,(byte)0,(byte)0); sleep(40); sendMouse((byte)0,(byte)0,(byte)0,(byte)0); }
               private void clickRight(){ sendMouse((byte)0x02, (byte)0,(byte)0,(byte)0); sleep(40); sendMouse((byte)0,(byte)0,(byte)0,(byte)0); }
               private void sleep(long ms){ try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
 
@@ -830,43 +830,86 @@ jobs:
                   exec.execute(() -> press(modifier, code));
               }
 
-              private volatile byte heldButtons = 0;
+              private TextView padView;
+              private boolean holding = false, holdMoved = false;
+              private int holdDir = 0;              // سهم الاتجاه الحالي أثناء الضغط المطول
+              private float holdX, holdY, navX, navY;
 
-              /** لمسة = نقر. ضغط مطول دون تحريك = إمساك، ثم اسحب، وارفع إصبعك للإفلات */
+              private final Runnable holdRepeat = new Runnable() {
+                  @Override public void run() {
+                      if (!holding || holdDir == 0) return;
+                      if (holdDir == 0x52) scrollStep(3);
+                      else if (holdDir == 0x51) scrollStep(-3);
+                      else type(0, holdDir);
+                      ui.postDelayed(this, wifiOn || holdDir == 0x50 || holdDir == 0x4F ? 230 : 120);
+                  }
+              };
+
+              /** بلوتوث: مؤشر. واي فاي: تنقل بين العناصر. ضغط مطول ثم توجيه: تمرير القائمة */
               private void setupTouchpad(View pad) {
+                  padView = (TextView) pad;
                   final Runnable hold = () -> {
                       if (!wifiOn && hostDevice == null) return;
-                      // 4 = إمساك عبر الواي فاي، 1 = الزر الأيسر عبر البلوتوث
-                      heldButtons = (byte) (wifiOn ? 4 : 1);
-                      sendMouse(heldButtons, (byte) 0, (byte) 0, (byte) 0);
+                      holding = true; holdMoved = false; holdDir = 0; holdX = lastX; holdY = lastY;
                       pad.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                       pad.setBackground(shape(0xFF1D3B3A, 24));
                   };
                   pad.setOnTouchListener((v, event) -> {
+                      float x = event.getX(), y = event.getY();
                       switch (event.getActionMasked()) {
                           case MotionEvent.ACTION_DOWN:
-                              lastX = event.getX(); lastY = event.getY(); downX = lastX; downY = lastY; lastTapTime = System.currentTimeMillis();
-                              ui.postDelayed(hold, 500);
+                              lastX = downX = x; lastY = downY = y; navX = navY = 0; lastTapTime = System.currentTimeMillis();
+                              ui.postDelayed(hold, 450);
                               return true;
                           case MotionEvent.ACTION_MOVE:
-                              if (Math.abs(event.getX() - downX) > 15 || Math.abs(event.getY() - downY) > 15) ui.removeCallbacks(hold);
-                              float dx = event.getX() - lastX, dy = event.getY() - lastY; lastX = event.getX(); lastY = event.getY();
-                              sendMouseMove(dx, dy); return true;
+                              float dx = x - lastX, dy = y - lastY; lastX = x; lastY = y;
+                              if (holding) { steer(x - holdX, y - holdY); return true; }
+                              if (Math.abs(x - downX) > 15 || Math.abs(y - downY) > 15) ui.removeCallbacks(hold);
+                              if (!wifiOn) { sendMouseMove(dx, dy); return true; }
+                              navX += dx; navY += dy;
+                              if (Math.abs(navX) >= dp(45) || Math.abs(navY) >= dp(45)) {
+                                  type(0, arrow(navX, navY));
+                                  navX = navY = 0;
+                              }
+                              return true;
                           case MotionEvent.ACTION_UP:
                           case MotionEvent.ACTION_CANCEL:
                               ui.removeCallbacks(hold);
-                              if (heldButtons != 0) {
-                                  heldButtons = 0;
-                                  sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) 0);
+                              ui.removeCallbacks(holdRepeat);
+                              boolean up = event.getActionMasked() == MotionEvent.ACTION_UP;
+                              if (holding) {
+                                  holding = false; holdDir = 0;
                                   pad.setBackground(shape(0xFF121826, 24));
+                                  if (up && !holdMoved) longClick();
                                   return true;
                               }
-                              if (event.getActionMasked() == MotionEvent.ACTION_UP
-                                      && Math.abs(event.getX() - downX) < 15 && Math.abs(event.getY() - downY) < 15
+                              if (up && Math.abs(x - downX) < 15 && Math.abs(y - downY) < 15
                                       && System.currentTimeMillis() - lastTapTime < 250) clickLeft();
                               return true;
                       }
                       return false;
+                  });
+              }
+
+              private int arrow(float dx, float dy) {
+                  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 0x4F : 0x50;
+                  return dy > 0 ? 0x51 : 0x52;
+              }
+
+              private void steer(float dx, float dy) {
+                  int dir = Math.max(Math.abs(dx), Math.abs(dy)) < dp(30) ? 0 : arrow(dx, dy);
+                  if (dir == holdDir) return;
+                  holdDir = dir;
+                  ui.removeCallbacks(holdRepeat);
+                  if (dir != 0) { holdMoved = true; holdRepeat.run(); }
+              }
+
+              private void longClick() {
+                  final byte button = (byte) (wifiOn ? 4 : 1);
+                  exec.execute(() -> {
+                      sendMouse(button, (byte) 0, (byte) 0, (byte) 0);
+                      sleep(700);
+                      sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) 0);
                   });
               }
 
@@ -1013,6 +1056,9 @@ jobs:
               private void setStatus(String s) {
                   ui.post(() -> {
                       status.setText(s);
+                      if (padView != null) padView.setText(wifiOn
+                              ? "اسحب للتنقل بين العناصر\nالمس للفتح\nضغط مطول ثم وجّه: تنقل مستمر"
+                              : "اسحب لتحريك المؤشر\nالمس للنقر\nضغط مطول ثم وجّه: تمرير القائمة");
                       ((Button) findViewById(resId("id", "btn_mode"))).setText(wifiOn ? "📶 واي فاي" : "🔵 بلوتوث");
                   });
               }

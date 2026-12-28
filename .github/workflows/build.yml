@@ -47,7 +47,6 @@ jobs:
               <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="31"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-              <uses-permission android:name="android.permission.INTERNET"/>
               <application android:label="ريموت 2" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize">
                       <intent-filter>
@@ -63,16 +62,12 @@ jobs:
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="vertical" android:layoutDirection="rtl" android:padding="12dp" android:background="#0B0F17">
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-              <Button android:id="@+id/btn_mode" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAllCaps="false" android:text="🔵 بلوتوث"/>
-              <TextView android:id="@+id/status" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:gravity="center" android:textColor="#5EEAD4" android:textSize="15sp" android:padding="6dp" android:text="اضغط تفعيل ثم بحث أو اتصال"/>
-            </LinearLayout>
+            <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#5EEAD4" android:textSize="15sp" android:padding="6dp" android:text="اضغط تفعيل ثم بحث أو اتصال"/>
             <LinearLayout android:id="@+id/connect_panel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
               <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
                 <Button android:id="@+id/btn_register" android:text="تفعيل" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
                 <Button android:id="@+id/btn_scan" android:text="بحث" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
                 <Button android:id="@+id/btn_connect" android:text="اتصال" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
-                  <Button android:id="@+id/btn_wifi" android:text="واي فاي" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
               </LinearLayout>
               <ListView android:id="@+id/device_list" android:layout_width="match_parent" android:layout_height="100dp"/>
             </LinearLayout>
@@ -201,11 +196,7 @@ jobs:
                   list.setOnItemClickListener((p, v, pos, id) -> pickDevice(pos));
 
                   registerBtReceiver();
-                  findViewById(resId("id", "btn_wifi")).setOnClickListener(v -> wifiDialog());
                   setupTabs();
-                  View mode = findViewById(resId("id", "btn_mode"));
-                  mode.setOnClickListener(v -> switchMode());
-                  mode.setOnLongClickListener(v -> { wifiDialog(); return true; });
                   loadBondedDevices();
               }
 
@@ -424,7 +415,6 @@ jobs:
 
               // ---- mouse ----
               private void sendMouse(byte buttons, byte dx, byte dy, byte wheel) {
-                  if (wifiOn) { wifiSend("M " + buttons + " " + dx + " " + dy + " " + wheel); return; }
                   if (hidDevice == null || hostDevice == null) return;
                   try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{buttons, dx, dy, wheel, 0}); } catch (SecurityException ignored) {}
               }
@@ -443,7 +433,6 @@ jobs:
 
               // ---- keyboard ----
               private void sendKeyRaw(byte modifier, byte key1) {
-                  if (wifiOn) { if (key1 != 0) wifiSend("K " + modifier + " " + key1); return; }
                   if (hidDevice == null || hostDevice == null) return;
                   byte[] report = new byte[8];
                   report[0] = modifier; report[2] = key1;
@@ -520,7 +509,6 @@ jobs:
 
               /** يفتح البحث على التلفاز ثم يكتب YouTube ويضغط Enter لفتح التطبيق */
               private void openYoutube() {
-                  if (wifiOn) { wifiSend("Y"); return; }
                   if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
                   setStatus("جاري فتح يوتيوب...");
                   exec.execute(() -> {
@@ -579,118 +567,26 @@ jobs:
 
               private View mousePage() {
                   android.widget.LinearLayout c = column();
-                  android.widget.LinearLayout area = new android.widget.LinearLayout(this);
-                  area.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
                   TextView pad = new TextView(this);
                   pad.setText("اسحب لتحريك المؤشر\nالمس للنقر\nضغط مطول ثم وجّه: تمرير");
                   pad.setGravity(android.view.Gravity.CENTER);
                   pad.setTextColor(0xFF9AA8C0);
                   pad.setBackground(shape(0xFF121826, 24));
-                  android.widget.LinearLayout scroll = new android.widget.LinearLayout(this);
-                  scroll.setOrientation(android.widget.LinearLayout.VERTICAL);
-                  TextView up = new TextView(this);
-                  up.setText("▲\nأعلى");
-                  up.setGravity(android.view.Gravity.CENTER);
-                  up.setTextColor(ACCENT);
-                  up.setBackground(shape(BG_KEY, 18));
-                  TextView down = new TextView(this);
-                  down.setText("أسفل\n▼");
-                  down.setGravity(android.view.Gravity.CENTER);
-                  down.setTextColor(ACCENT);
-                  down.setBackground(shape(BG_KEY, 18));
-                  scroll.addView(up, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
-                  scroll.addView(down, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
-                  area.addView(pad, new android.widget.LinearLayout.LayoutParams(0, -1, 1));
-                  android.widget.LinearLayout.LayoutParams sp = new android.widget.LinearLayout.LayoutParams(dp(56), -1);
-                  sp.leftMargin = dp(8);
-                  area.addView(scroll, sp);
-                  flex(c, area);
+                  flex(c, pad);
                   setupTouchpad(pad);
-                  setupScroll(up, 3);
-                  setupScroll(down, -3);
-                  TextView sideLeft = new TextView(this);
-                  sideLeft.setText("◀ يسار");
-                  sideLeft.setGravity(android.view.Gravity.CENTER);
-                  sideLeft.setTextColor(ACCENT);
-                  sideLeft.setBackground(shape(BG_KEY, 24));
-                  TextView sideRight = new TextView(this);
-                  sideRight.setText("يمين ▶");
-                  sideRight.setGravity(android.view.Gravity.CENTER);
-                  sideRight.setTextColor(ACCENT);
-                  sideRight.setBackground(shape(BG_KEY, 24));
-                  setupPressKey(sideLeft, 0x50);   // سهم اليسار
-                  setupPressKey(sideRight, 0x4F);  // سهم اليمين
-                  row(c, 52, sideLeft, sideRight);
+                  row(c, 60, hid("◀", 0x50), hid("▲", 0x52), hid("▼", 0x51), hid("▶", 0x4F));
                   row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
                   row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
                   return c;
               }
 
-              /** ضغط فقط: الجهة اليسرى تتحرك يساراً، واليمنى تتحرك يميناً (مع تكرار عند الضغط المطوّل) */
-              private void setupPressKey(final View bar, final int hidCode) {
-                  final Runnable[] repeat = new Runnable[1];
-                  final Handler h = new Handler(Looper.getMainLooper());
-                  final TextView label = (bar instanceof TextView) ? (TextView) bar : null;
-                  bar.setOnTouchListener((v, e) -> {
-                      int action = e.getActionMasked();
-                      if (action == MotionEvent.ACTION_DOWN) {
-                          sideStep(hidCode);
-                          if (label != null) { label.setBackground(shape(ACCENT, 24)); label.setTextColor(DARK); }
-                          repeat[0] = new Runnable() {
-                              @Override public void run() {
-                                  sideStep(hidCode);
-                                  h.postDelayed(this, 220);
-                              }
-                          };
-                          h.postDelayed(repeat[0], 340);
-                          return true;
-                      } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                          if (repeat[0] != null) h.removeCallbacks(repeat[0]);
-                          repeat[0] = null;
-                          if (label != null) { label.setBackground(shape(BG_KEY, 24)); label.setTextColor(ACCENT); }
-                          return true;
-                      }
-                      return true;
-                  });
-              }
-
-              /** ضغط فقط: الجزء العلوي يمرّر للأعلى، والسفلي للأسفل (استمرار التمرير مع الضغط المطوّل) */
-              private void setupScroll(final View bar, final int wheel) {
-                  final Runnable[] repeat = new Runnable[1];
-                  final Handler h = new Handler(Looper.getMainLooper());
-                  final TextView label = (bar instanceof TextView) ? (TextView) bar : null;
-                  bar.setOnTouchListener((v, e) -> {
-                      int action = e.getActionMasked();
-                      if (action == MotionEvent.ACTION_DOWN) {
-                          scrollStep(wheel);
-                          if (label != null) { label.setBackground(shape(ACCENT, 18)); label.setTextColor(DARK); }
-                          repeat[0] = new Runnable() {
-                              @Override public void run() {
-                                  scrollStep(wheel);
-                                  h.postDelayed(this, wifiOn ? 220 : 110);
-                              }
-                          };
-                          h.postDelayed(repeat[0], 240);
-                          return true;
-                      } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                          if (repeat[0] != null) h.removeCallbacks(repeat[0]);
-                          repeat[0] = null;
-                          if (label != null) { label.setBackground(shape(BG_KEY, 18)); label.setTextColor(ACCENT); }
-                          return true;
-                      }
-                      return true;
-                  });
-              }
-
-              /** البلوتوث: عجلة الماوس. الواي فاي: سهم أعلى أو أسفل لأن تطبيقات التلفاز تستجيب له */
+              /** عجلة الماوس: تمرير عمودي */
               private void scrollStep(int wheel) {
-                  if (wifiOn) wifiSend("S " + (wheel > 0 ? 0x52 : 0x51));
-                  else sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
+                  sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
               }
 
-              /** يمين/يسار. البلوتوث: تمرير أفقي للصف الذي تحت المؤشر. الواي فاي: سهم */
+              /** تمرير أفقي للصف الذي تحت المؤشر */
               private void sideStep(int arrowCode) {
-                  if (wifiOn) { wifiSend("S " + arrowCode); return; }
                   if (hidDevice == null || hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
                   byte pan = (byte) (arrowCode == 0x4F ? 2 : -2);
                   try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{0, 0, 0, 0, pan}); } catch (SecurityException ignored) {}
@@ -820,7 +716,6 @@ jobs:
               }
 
               private void sendText(String s) {
-                  if (wifiOn) { wifiSend("T " + android.util.Base64.encodeToString(s.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP)); return; }
                   if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
                   exec.execute(() -> {
                       int skipped = 0;
@@ -834,7 +729,7 @@ jobs:
               }
 
               private void type(int modifier, int code) {
-                  if (hostDevice == null && !wifiOn) { setStatus("اتصل بالتلفاز أولاً"); return; }
+                  if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
                   exec.execute(() -> press(modifier, code));
               }
 
@@ -849,15 +744,15 @@ jobs:
                       if (holdDir == 0x52) scrollStep(3);
                       else if (holdDir == 0x51) scrollStep(-3);
                       else sideStep(holdDir);
-                      ui.postDelayed(this, wifiOn || holdDir == 0x50 || holdDir == 0x4F ? 230 : 120);
+                      ui.postDelayed(this, holdDir == 0x50 || holdDir == 0x4F ? 230 : 120);
                   }
               };
 
-              /** بلوتوث: مؤشر. واي فاي: تنقل بين العناصر. ضغط مطول ثم توجيه: تمرير القائمة */
+              /** لمسة: نقر. ضغط مطول ثم توجيه: تمرير القائمة */
               private void setupTouchpad(View pad) {
                   padView = (TextView) pad;
                   final Runnable hold = () -> {
-                      if (!wifiOn && hostDevice == null) return;
+                      if (hostDevice == null) return;
                       holding = true; holdMoved = false; holdDir = 0; holdX = lastX; holdY = lastY;
                       pad.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                       pad.setBackground(shape(0xFF1D3B3A, 24));
@@ -908,7 +803,7 @@ jobs:
               }
 
               private void longClick() {
-                  final byte button = (byte) (wifiOn ? 4 : 1);
+                  final byte button = 1;
                   exec.execute(() -> {
                       sendMouse(button, (byte) 0, (byte) 0, (byte) 0);
                       sleep(700);
@@ -917,121 +812,12 @@ jobs:
               }
 
               private void sendMedia(int usage) {
-                  if (wifiOn) { wifiSend("C " + usage); return; }
                   if (hidDevice == null || hostDevice == null) return;
                   try {
                       hidDevice.sendReport(hostDevice, 3, new byte[]{(byte) usage, (byte) (usage >> 8)});
                       sleep(30);
                       hidDevice.sendReport(hostDevice, 3, new byte[]{0, 0});
                   } catch (SecurityException ignored) {}
-              }
-
-              // ---------- الواي فاي ----------
-              private volatile boolean wifiOn = false;
-              private volatile java.net.Socket wifiSocket;
-              private java.io.OutputStream wifiOut;
-              private final ExecutorService wifiExec = Executors.newSingleThreadExecutor();
-              private final Runnable wifiPing = new Runnable() {
-                  @Override public void run() {
-                      if (!wifiOn) return;
-                      wifiSend("P");
-                      ui.postDelayed(this, 5000);
-                  }
-              };
-
-              /** التبديل بين الواي فاي والبلوتوث */
-              private void switchMode() {
-                  if (wifiOn) {
-                      wifiClose();
-                      showConnectPanel(hostDevice == null);
-                      setStatus(hostDevice != null ? "متصل عبر البلوتوث" : "البلوتوث: اضغط تفعيل ثم اتصال");
-                      return;
-                  }
-                  android.content.SharedPreferences sp = getSharedPreferences("wifi", MODE_PRIVATE);
-                  String ip = sp.getString("ip", ""), pin = sp.getString("pin", "");
-                  if (ip.isEmpty() || pin.isEmpty()) wifiDialog(); else wifiConnect(ip, pin);
-              }
-
-              private void wifiDialog() {
-                  android.content.SharedPreferences sp = getSharedPreferences("wifi", MODE_PRIVATE);
-                  android.widget.LinearLayout box = column();
-                  box.setPadding(dp(20), dp(8), dp(20), 0);
-                  android.widget.EditText ip = new android.widget.EditText(this);
-                  ip.setHint("عنوان IP الظاهر على التلفاز");
-                  ip.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
-                  ip.setText(sp.getString("ip", ""));
-                  android.widget.EditText pin = new android.widget.EditText(this);
-                  pin.setHint("رمز الاقتران");
-                  pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-                  pin.setText(sp.getString("pin", ""));
-                  box.addView(ip);
-                  box.addView(pin);
-                  new android.app.AlertDialog.Builder(this)
-                          .setTitle("الاتصال بالواي فاي")
-                          .setView(box)
-                          .setPositiveButton("اتصال", (d, w) -> {
-                              String a = ip.getText().toString().trim(), p = pin.getText().toString().trim();
-                              sp.edit().putString("ip", a).putString("pin", p).apply();
-                              wifiConnect(a, p);
-                          })
-                          .setNegativeButton("إلغاء", null)
-                          .show();
-              }
-
-              private void wifiConnect(String ip, String pin) {
-                  wifiClose();
-                  setStatus("جاري الاتصال بالتلفاز عبر الواي فاي...");
-                  startForegroundService(new Intent(this, KeepService.class));
-                  new Thread(() -> {
-                      java.net.Socket sock = new java.net.Socket();
-                      try {
-                          sock.connect(new java.net.InetSocketAddress(ip, 8765), 5000);
-                          sock.setTcpNoDelay(true);
-                          sock.setSoTimeout(15000);
-                          java.io.OutputStream out = sock.getOutputStream();
-                          java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(sock.getInputStream()));
-                          out.write(("PIN " + pin + "\n").getBytes());
-                          if (!"OK".equals(in.readLine())) { showConnectPanel(true); setStatus("رمز الاقتران غير صحيح"); sock.close(); return; }
-                          wifiSocket = sock;
-                          wifiOut = out;
-                          wifiOn = true;
-                          ui.post(wifiPing);
-                          showConnectPanel(false);
-                          setStatus("متصل عبر الواي فاي");
-                          while (in.readLine() != null) { }
-                      } catch (Exception e) {
-                          if (wifiSocket != sock) showConnectPanel(true);
-                          if (wifiSocket != sock) setStatus("تعذر الاتصال: تأكد من العنوان وأن الجهازين على نفس الشبكة");
-                      }
-                      try { sock.close(); } catch (Exception ignored) {}
-                      if (wifiSocket == sock) {
-                          wifiOn = false;
-                          wifiSocket = null;
-                          showConnectPanel(true);
-                          setStatus("انقطع اتصال الواي فاي");
-                      }
-                  }).start();
-              }
-
-              private void wifiSend(String line) {
-                  if (wifiExec.isShutdown()) return;
-                  wifiExec.execute(() -> {
-                      java.net.Socket sock = wifiSocket;
-                      if (sock == null) return;
-                      try {
-                          wifiOut.write((line + "\n").getBytes());
-                          wifiOut.flush();
-                      } catch (Exception e) {
-                          try { sock.close(); } catch (Exception ignored) {}
-                      }
-                  });
-              }
-
-              private void wifiClose() {
-                  wifiOn = false;
-                  java.net.Socket sock = wifiSocket;
-                  wifiSocket = null;
-                  try { if (sock != null) sock.close(); } catch (Exception ignored) {}
               }
 
               private void showConnectPanel(boolean show) {
@@ -1056,12 +842,7 @@ jobs:
               }
 
               private int resId(String type, String name) { return getResources().getIdentifier(name, type, getPackageName()); }
-              private void setStatus(String s) {
-                  ui.post(() -> {
-                      status.setText(s);
-                      ((Button) findViewById(resId("id", "btn_mode"))).setText(wifiOn ? "📶 واي فاي" : "🔵 بلوتوث");
-                  });
-              }
+              private void setStatus(String s) { ui.post(() -> status.setText(s)); }
 
               @Override
               protected void onDestroy() {
@@ -1073,430 +854,8 @@ jobs:
                       if (hidDevice != null) hidDevice.unregisterApp();
                       if (adapter != null && hidDevice != null) adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice);
                   } catch (Exception ignored) {}
-                  wifiClose();
-                  wifiExec.shutdown();
                   exec.shutdownNow();
                   stopService(new Intent(this, KeepService.class));
-              }
-          }
-          EOF
-      - name: Create TV app
-        run: |
-          echo "include ':tv'" >> settings.gradle
-          mkdir -p tv/src/main/java/com/example/tvreceiver tv/src/main/res/xml tv/src/main/res/drawable
-          cat > tv/build.gradle <<'EOF'
-          plugins { id 'com.android.application' }
-          android {
-              namespace 'com.example.tvreceiver'
-              compileSdk 34
-              defaultConfig {
-                  applicationId 'com.example.tvreceiver'
-                  minSdk 28
-                  targetSdk 33
-                  versionCode 1
-                  versionName '1.0'
-              }
-          }
-          EOF
-          cat > tv/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-feature android:name="android.software.leanback" android:required="false"/>
-              <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-              <queries>
-                  <package android:name="com.google.android.youtube.tv"/>
-              </queries>
-              <application android:label="مستقبل الريموت" android:icon="@drawable/banner" android:banner="@drawable/banner" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                          <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-                  <service android:name=".RemoteService" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService"/>
-                      </intent-filter>
-                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/service"/>
-                  </service>
-              </application>
-          </manifest>
-          EOF
-          cat > tv/src/main/res/xml/service.xml <<'EOF'
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:canPerformGestures="true"
-              android:canRetrieveWindowContent="true"/>
-          EOF
-          cat > tv/src/main/res/drawable/banner.xml <<'EOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="160dp" android:height="90dp" android:viewportWidth="160" android:viewportHeight="90">
-              <path android:fillColor="#0B0F17" android:pathData="M0,0h160v90h-160z"/>
-              <path android:fillColor="#5EEAD4" android:pathData="M60,20l40,28 -18,3 10,18 -10,5 -10,-19 -12,13z"/>
-          </vector>
-          EOF
-          cat > tv/src/main/java/com/example/tvreceiver/MainActivity.java <<'EOF'
-          package com.example.tvreceiver;
-
-          import android.app.Activity;
-          import android.content.Intent;
-          import android.os.Bundle;
-          import android.provider.Settings;
-          import android.widget.Button;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-
-          public class MainActivity extends Activity {
-              private TextView info;
-
-              @Override protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  LinearLayout box = new LinearLayout(this);
-                  box.setOrientation(LinearLayout.VERTICAL);
-                  box.setGravity(android.view.Gravity.CENTER);
-                  info = new TextView(this);
-                  info.setTextSize(26);
-                  info.setGravity(android.view.Gravity.CENTER);
-                  Button open = new Button(this);
-                  open.setText("فتح إعدادات إمكانية الوصول");
-                  open.setOnClickListener(v -> {
-                      try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-                      catch (Exception e) { info.setText("افتح الإعدادات ثم النظام ثم إمكانية الوصول"); }
-                  });
-                  box.addView(info);
-                  box.addView(open, new LinearLayout.LayoutParams(-2, -2));
-                  setContentView(box);
-              }
-
-              @Override protected void onResume() {
-                  super.onResume();
-                  info.setText("عنوان IP: " + address() + "\nرمز الاقتران: " + RemoteService.pin(this)
-                          + "\n\nفعّل «مستقبل الريموت» من إمكانية الوصول");
-              }
-
-              private String address() {
-                  try {
-                      for (java.net.NetworkInterface n : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
-                          for (java.net.InetAddress a : java.util.Collections.list(n.getInetAddresses()))
-                              if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress() && a.isSiteLocalAddress())
-                                  return a.getHostAddress();
-                  } catch (Exception ignored) {}
-                  return "غير متصل بالشبكة";
-              }
-          }
-          EOF
-          cat > tv/src/main/java/com/example/tvreceiver/RemoteService.java <<'EOF'
-          package com.example.tvreceiver;
-
-          import android.accessibilityservice.AccessibilityService;
-          import android.accessibilityservice.GestureDescription;
-          import android.content.Context;
-          import android.content.Intent;
-          import android.content.SharedPreferences;
-          import android.graphics.Path;
-          import android.graphics.PixelFormat;
-          import android.graphics.Rect;
-          import android.media.AudioManager;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.os.Handler;
-          import android.os.Looper;
-          import android.view.Gravity;
-          import android.view.KeyEvent;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.view.accessibility.AccessibilityEvent;
-          import android.view.accessibility.AccessibilityNodeInfo;
-          import android.widget.TextView;
-
-          import java.io.BufferedReader;
-          import java.io.InputStreamReader;
-          import java.io.OutputStream;
-          import java.net.ServerSocket;
-          import java.net.Socket;
-
-          public class RemoteService extends AccessibilityService {
-              private static final int PORT = 8765;
-              private final Handler ui = new Handler(Looper.getMainLooper());
-              private volatile ServerSocket server;
-              private volatile Socket client;
-              private WindowManager wm;
-              private TextView cursor;
-              private WindowManager.LayoutParams lp;
-              private int x, y, width, height, lastButtons;
-              private final Runnable hideCursor = () -> { if (cursor != null) cursor.setVisibility(View.GONE); };
-
-              static String pin(Context c) {
-                  SharedPreferences sp = c.getSharedPreferences("remote", MODE_PRIVATE);
-                  String p = sp.getString("pin", null);
-                  if (p == null) {
-                      p = String.valueOf(100000 + new java.security.SecureRandom().nextInt(900000));
-                      sp.edit().putString("pin", p).apply();
-                  }
-                  return p;
-              }
-
-              @Override protected void onServiceConnected() {
-                  wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-                  android.util.DisplayMetrics m = new android.util.DisplayMetrics();
-                  wm.getDefaultDisplay().getRealMetrics(m);
-                  width = m.widthPixels;
-                  height = m.heightPixels;
-                  x = width / 2;
-                  y = height / 2;
-                  cursor = new TextView(this);
-                  cursor.setText("\u2196");
-                  cursor.setTextSize(30);
-                  cursor.setTextColor(0xFFFFFFFF);
-                  cursor.setShadowLayer(6, 0, 0, 0xFF000000);
-                  cursor.setIncludeFontPadding(false);
-                  cursor.setVisibility(View.GONE);
-                  lp = new WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                                  | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                          PixelFormat.TRANSLUCENT);
-                  lp.gravity = Gravity.TOP | Gravity.LEFT;
-                  lp.x = x;
-                  lp.y = y;
-                  wm.addView(cursor, lp);
-                  new Thread(this::serve).start();
-              }
-
-              private void serve() {
-                  try (ServerSocket s = new ServerSocket(PORT)) {
-                      server = s;
-                      while (!s.isClosed()) {
-                          Socket c = s.accept();
-                          new Thread(() -> handle(c)).start();
-                      }
-                  } catch (Exception ignored) {}
-              }
-
-              // يمنع تخمين الرمز: محاولة خاطئة واحدة كل ثانيتين
-              private synchronized boolean checkPin(String line) {
-                  if (("PIN " + pin(this)).equals(line)) return true;
-                  try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
-                  return false;
-              }
-
-              private void handle(Socket c) {
-                  try (Socket sock = c) {
-                      sock.setSoTimeout(15000);
-                      BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream()));
-                      OutputStream out = sock.getOutputStream();
-                      if (!checkPin(in.readLine())) { out.write("NO\n".getBytes()); return; }
-                      out.write("OK\n".getBytes());
-                      Socket old = client;
-                      client = sock;
-                      if (old != null) old.close();
-                      String line;
-                      while ((line = in.readLine()) != null) {
-                          if (line.equals("P")) { out.write("P\n".getBytes()); continue; }
-                          final String cmd = line;
-                          ui.post(() -> run(cmd));
-                      }
-                  } catch (Exception ignored) {}
-              }
-
-              private void run(String cmd) {
-                  try {
-                      String[] p = cmd.split(" ");
-                      switch (p[0]) {
-                          case "M": mouse(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]), Integer.parseInt(p[4])); break;
-                          case "K": keyboard(Integer.parseInt(p[2])); break;
-                          case "C": media(Integer.parseInt(p[1])); break;
-                          case "T": text(new String(android.util.Base64.decode(p[1], android.util.Base64.DEFAULT), "UTF-8")); break;
-                          case "Y": youtube(); break;
-                          case "S": swipe(Integer.parseInt(p[1])); break;
-                      }
-                  } catch (Exception ignored) {}
-              }
-
-              private void mouse(int buttons, int dx, int dy, int wheel) {
-                  x = Math.max(0, Math.min(width - 1, x + dx * 2));
-                  y = Math.max(0, Math.min(height - 1, y + dy * 2));
-                  lp.x = x;
-                  lp.y = y;
-                  cursor.setVisibility(View.VISIBLE);
-                  wm.updateViewLayout(cursor, lp);
-                  ui.removeCallbacks(hideCursor);
-                  ui.postDelayed(hideCursor, 6000);
-                  if (wheel != 0) scroll(wheel > 0);
-                  if ((buttons & 1) != 0 && (lastButtons & 1) == 0) click();
-                  if ((buttons & 2) != 0 && (lastButtons & 2) == 0) performGlobalAction(GLOBAL_ACTION_BACK);
-                  if ((buttons & 4) != 0 && (lastButtons & 4) == 0) { holdX = x; holdY = y; }
-                  if ((buttons & 4) == 0 && (lastButtons & 4) != 0) release();
-                  lastButtons = buttons;
-              }
-
-              // أصغر عنصر تحت المؤشر يقبل الإجراء المطلوب
-              private AccessibilityNodeInfo nodeAt(AccessibilityNodeInfo n, boolean scrollable) {
-                  if (n == null) return null;
-                  Rect r = new Rect();
-                  n.getBoundsInScreen(r);
-                  if (!r.contains(x, y) || !n.isVisibleToUser()) return null;
-                  for (int i = n.getChildCount() - 1; i >= 0; i--) {
-                      AccessibilityNodeInfo found = nodeAt(n.getChild(i), scrollable);
-                      if (found != null) return found;
-                  }
-                  return (scrollable ? n.isScrollable() : n.isClickable() || n.isFocusable()) ? n : null;
-              }
-
-              // لمسة حقيقية في موضع المؤشر
-              private void click() {
-                  Path path = new Path();
-                  path.moveTo(x, y);
-                  gesture(path, 60);
-              }
-
-              // سحب الإصبع عند المؤشر: يظهر ما هو مخفي في جهة السهم
-              private void swipe(int code) {
-                  float sx = x, sy = y, ex = x, ey = y;
-                  float dx = width / 8f, dy = height / 6f;
-                  if (code == 0x4F) { sx += dx; ex -= dx; }
-                  else if (code == 0x50) { sx -= dx; ex += dx; }
-                  else if (code == 0x51) { sy += dy; ey -= dy; }
-                  else if (code == 0x52) { sy -= dy; ey += dy; }
-                  else return;
-                  Path path = new Path();
-                  path.moveTo(inside(sx, width), inside(sy, height));
-                  path.lineTo(inside(ex, width), inside(ey, height));
-                  gesture(path, 180);
-              }
-
-              private float inside(float v, int size) { return Math.max(1, Math.min(size - 2, v)); }
-
-              private int holdX, holdY;
-
-              // رفع الإصبع بعد الإمساك: بلا تحريك = ضغطة مطولة، مع تحريك = سحب وإفلات
-              private void release() {
-                  Path start = new Path();
-                  start.moveTo(holdX, holdY);
-                  if (Math.abs(x - holdX) < 30 && Math.abs(y - holdY) < 30) {
-                      AccessibilityNodeInfo n = nodeAt(getRootInActiveWindow(), false);
-                      if (n != null) {
-                          n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-                          if (n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return;
-                      }
-                      gesture(start, 900);
-                      return;
-                  }
-                  final GestureDescription.StrokeDescription press = new GestureDescription.StrokeDescription(start, 0, 700, true);
-                  final Path move = new Path();
-                  move.moveTo(holdX, holdY);
-                  move.lineTo(x, y);
-                  dispatchGesture(new GestureDescription.Builder().addStroke(press).build(), new GestureResultCallback() {
-                      @Override public void onCompleted(GestureDescription d) {
-                          dispatchGesture(new GestureDescription.Builder()
-                                  .addStroke(press.continueStroke(move, 0, 600, false)).build(), null, null);
-                      }
-                  }, null);
-              }
-
-              private void scroll(boolean up) {
-                  AccessibilityNodeInfo n = nodeAt(getRootInActiveWindow(), true);
-                  if (n != null && n.performAction(up ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return;
-                  Path path = new Path();
-                  path.moveTo(width / 2f, height / 2f);
-                  path.lineTo(width / 2f, height / 2f + (up ? height / 4f : -height / 4f));
-                  gesture(path, 150);
-              }
-
-              private void gesture(Path path, long ms) {
-                  dispatchGesture(new GestureDescription.Builder()
-                          .addStroke(new GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null);
-              }
-
-              private void keyboard(int code) {
-                  switch (code) {
-                      case 0x52: direction(16, View.FOCUS_UP); break;
-                      case 0x51: direction(17, View.FOCUS_DOWN); break;
-                      case 0x50: direction(18, View.FOCUS_LEFT); break;
-                      case 0x4F: direction(19, View.FOCUS_RIGHT); break;
-                      case 0x28: enter(); break;
-                      case 0x2A: erase(); break;
-                  }
-              }
-
-              // 16..20 هي GLOBAL_ACTION_DPAD_* المتوفرة من أندرويد 13
-              private void direction(int global, int focus) {
-                  if (Build.VERSION.SDK_INT >= 33) { performGlobalAction(global); return; }
-                  AccessibilityNodeInfo now = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-                  AccessibilityNodeInfo next = now == null ? null : now.focusSearch(focus);
-                  if (next != null) next.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-              }
-
-              private void enter() {
-                  AccessibilityNodeInfo n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-                  if (n != null && n.isEditable() && Build.VERSION.SDK_INT >= 30) {
-                      n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
-                  } else if (Build.VERSION.SDK_INT >= 33) {
-                      performGlobalAction(20);
-                  } else if (n != null) {
-                      n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                  }
-              }
-
-              private AccessibilityNodeInfo field() {
-                  AccessibilityNodeInfo n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-                  if (n == null || !n.isEditable()) return null;
-                  n.refresh();
-                  return n;
-              }
-
-              private String current(AccessibilityNodeInfo n) {
-                  return n.getText() == null || n.isShowingHintText() ? "" : n.getText().toString();
-              }
-
-              private void set(AccessibilityNodeInfo n, String s) {
-                  Bundle args = new Bundle();
-                  args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, s);
-                  n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-              }
-
-              private void text(String s) {
-                  AccessibilityNodeInfo n = field();
-                  if (n != null) set(n, current(n) + s);
-              }
-
-              private void erase() {
-                  AccessibilityNodeInfo n = field();
-                  if (n == null) return;
-                  String t = current(n);
-                  if (!t.isEmpty()) set(n, t.substring(0, t.length() - 1));
-              }
-
-              private void media(int usage) {
-                  AudioManager a = (AudioManager) getSystemService(AUDIO_SERVICE);
-                  switch (usage) {
-                      case 0x30: performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); break;
-                      case 0x40: performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); break;
-                      case 0x223: performGlobalAction(GLOBAL_ACTION_HOME); break;
-                      case 0x224: performGlobalAction(GLOBAL_ACTION_BACK); break;
-                      case 0xE9: a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); break;
-                      case 0xEA: a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); break;
-                      case 0xE2: a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI); break;
-                      case 0xCD:
-                          a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
-                          a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
-                          break;
-                  }
-              }
-
-              private void youtube() {
-                  Intent i = getPackageManager().getLeanbackLaunchIntentForPackage("com.google.android.youtube.tv");
-                  if (i != null) startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-              }
-
-              @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
-              @Override public void onInterrupt() {}
-
-              @Override public void onDestroy() {
-                  try { if (server != null) server.close(); } catch (Exception ignored) {}
-                  try { if (client != null) client.close(); } catch (Exception ignored) {}
-                  if (cursor != null) wm.removeView(cursor);
-                  super.onDestroy();
               }
           }
           EOF
@@ -1507,5 +866,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp build/outputs/apk/debug/*.apk TvRemote.apk
-          cp tv/build/outputs/apk/debug/*.apk TvReceiver.apk
-          gh release create "v${{ github.run_number }}" TvRemote.apk TvReceiver.apk --repo "${{ github.repository }}" --title "TvRemote ${{ github.run_number }}" --notes "APK"
+          gh release create "v${{ github.run_number }}" TvRemote.apk --repo "${{ github.repository }}" --title "TvRemote ${{ github.run_number }}" --notes "APK"

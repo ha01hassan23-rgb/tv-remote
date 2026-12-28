@@ -437,7 +437,7 @@ jobs:
                   }
               }
               private int clamp(int v, int min, int max) { return v < min ? min : (v > max ? max : v); }
-              private void clickLeft() { if (wifiOn) { type(0, 0x28); return; } sendMouse((byte)0x01, (byte)0,(byte)0,(byte)0); sleep(40); sendMouse((byte)0,(byte)0,(byte)0,(byte)0); }
+              private void clickLeft() { sendMouse((byte)0x01, (byte)0,(byte)0,(byte)0); sleep(40); sendMouse((byte)0,(byte)0,(byte)0,(byte)0); }
               private void clickRight(){ sendMouse((byte)0x02, (byte)0,(byte)0,(byte)0); sleep(40); sendMouse((byte)0,(byte)0,(byte)0,(byte)0); }
               private void sleep(long ms){ try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
 
@@ -582,7 +582,7 @@ jobs:
                   android.widget.LinearLayout area = new android.widget.LinearLayout(this);
                   area.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
                   TextView pad = new TextView(this);
-                  pad.setText("اسحب لتحريك المؤشر\nالمس مرة للنقر");
+                  pad.setText("اسحب لتحريك المؤشر\nالمس للنقر\nضغط مطول ثم وجّه: تمرير");
                   pad.setGravity(android.view.Gravity.CENTER);
                   pad.setTextColor(0xFF9AA8C0);
                   pad.setBackground(shape(0xFF121826, 24));
@@ -634,11 +634,11 @@ jobs:
                   bar.setOnTouchListener((v, e) -> {
                       int action = e.getActionMasked();
                       if (action == MotionEvent.ACTION_DOWN) {
-                          type(0, hidCode);
+                          sideStep(hidCode);
                           if (label != null) { label.setBackground(shape(ACCENT, 24)); label.setTextColor(DARK); }
                           repeat[0] = new Runnable() {
                               @Override public void run() {
-                                  type(0, hidCode);
+                                  sideStep(hidCode);
                                   h.postDelayed(this, 220);
                               }
                           };
@@ -684,8 +684,16 @@ jobs:
 
               /** البلوتوث: عجلة الماوس. الواي فاي: سهم أعلى أو أسفل لأن تطبيقات التلفاز تستجيب له */
               private void scrollStep(int wheel) {
-                  if (wifiOn) type(0, wheel > 0 ? 0x52 : 0x51);
+                  if (wifiOn) wifiSend("S " + (wheel > 0 ? 0x52 : 0x51));
                   else sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) wheel);
+              }
+
+              /** يمين/يسار. البلوتوث: تمرير أفقي للصف الذي تحت المؤشر. الواي فاي: سهم */
+              private void sideStep(int arrowCode) {
+                  if (wifiOn) { wifiSend("S " + arrowCode); return; }
+                  if (hidDevice == null || hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+                  byte pan = (byte) (arrowCode == 0x4F ? 2 : -2);
+                  try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{0, 0, 0, 0, pan}); } catch (SecurityException ignored) {}
               }
 
               private View keyboardPage() {
@@ -833,14 +841,14 @@ jobs:
               private TextView padView;
               private boolean holding = false, holdMoved = false;
               private int holdDir = 0;              // سهم الاتجاه الحالي أثناء الضغط المطول
-              private float holdX, holdY, navX, navY;
+              private float holdX, holdY;
 
               private final Runnable holdRepeat = new Runnable() {
                   @Override public void run() {
                       if (!holding || holdDir == 0) return;
                       if (holdDir == 0x52) scrollStep(3);
                       else if (holdDir == 0x51) scrollStep(-3);
-                      else type(0, holdDir);
+                      else sideStep(holdDir);
                       ui.postDelayed(this, wifiOn || holdDir == 0x50 || holdDir == 0x4F ? 230 : 120);
                   }
               };
@@ -858,19 +866,14 @@ jobs:
                       float x = event.getX(), y = event.getY();
                       switch (event.getActionMasked()) {
                           case MotionEvent.ACTION_DOWN:
-                              lastX = downX = x; lastY = downY = y; navX = navY = 0; lastTapTime = System.currentTimeMillis();
+                              lastX = downX = x; lastY = downY = y; lastTapTime = System.currentTimeMillis();
                               ui.postDelayed(hold, 450);
                               return true;
                           case MotionEvent.ACTION_MOVE:
                               float dx = x - lastX, dy = y - lastY; lastX = x; lastY = y;
                               if (holding) { steer(x - holdX, y - holdY); return true; }
                               if (Math.abs(x - downX) > 15 || Math.abs(y - downY) > 15) ui.removeCallbacks(hold);
-                              if (!wifiOn) { sendMouseMove(dx, dy); return true; }
-                              navX += dx; navY += dy;
-                              if (Math.abs(navX) >= dp(45) || Math.abs(navY) >= dp(45)) {
-                                  type(0, arrow(navX, navY));
-                                  navX = navY = 0;
-                              }
+                              sendMouseMove(dx, dy);
                               return true;
                           case MotionEvent.ACTION_UP:
                           case MotionEvent.ACTION_CANCEL:
@@ -1056,9 +1059,6 @@ jobs:
               private void setStatus(String s) {
                   ui.post(() -> {
                       status.setText(s);
-                      if (padView != null) padView.setText(wifiOn
-                              ? "اسحب للتنقل بين العناصر\nالمس للفتح\nضغط مطول ثم وجّه: تنقل مستمر"
-                              : "اسحب لتحريك المؤشر\nالمس للنقر\nضغط مطول ثم وجّه: تمرير القائمة");
                       ((Button) findViewById(resId("id", "btn_mode"))).setText(wifiOn ? "📶 واي فاي" : "🔵 بلوتوث");
                   });
               }
@@ -1308,6 +1308,7 @@ jobs:
                           case "C": media(Integer.parseInt(p[1])); break;
                           case "T": text(new String(android.util.Base64.decode(p[1], android.util.Base64.DEFAULT), "UTF-8")); break;
                           case "Y": youtube(); break;
+                          case "S": swipe(Integer.parseInt(p[1])); break;
                       }
                   } catch (Exception ignored) {}
               }
@@ -1342,21 +1343,29 @@ jobs:
                   return (scrollable ? n.isScrollable() : n.isClickable() || n.isFocusable()) ? n : null;
               }
 
+              // لمسة حقيقية في موضع المؤشر
               private void click() {
-                  AccessibilityNodeInfo n = nodeAt(getRootInActiveWindow(), false);
-                  if (n != null) {
-                      // تطبيقات التلفاز: نحدد العنصر ثم نضغط OK كما يفعل الريموت
-                      boolean focused = n.isFocused() || n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-                      if (focused && Build.VERSION.SDK_INT >= 33) {
-                          ui.postDelayed(() -> performGlobalAction(20), 120);
-                          return;
-                      }
-                      if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
-                  }
                   Path path = new Path();
                   path.moveTo(x, y);
                   gesture(path, 60);
               }
+
+              // سحب الإصبع عند المؤشر: يظهر ما هو مخفي في جهة السهم
+              private void swipe(int code) {
+                  float sx = x, sy = y, ex = x, ey = y;
+                  float dx = width / 8f, dy = height / 6f;
+                  if (code == 0x4F) { sx += dx; ex -= dx; }
+                  else if (code == 0x50) { sx -= dx; ex += dx; }
+                  else if (code == 0x51) { sy += dy; ey -= dy; }
+                  else if (code == 0x52) { sy -= dy; ey += dy; }
+                  else return;
+                  Path path = new Path();
+                  path.moveTo(inside(sx, width), inside(sy, height));
+                  path.lineTo(inside(ex, width), inside(ey, height));
+                  gesture(path, 180);
+              }
+
+              private float inside(float v, int size) { return Math.max(1, Math.min(size - 2, v)); }
 
               private int holdX, holdY;
 

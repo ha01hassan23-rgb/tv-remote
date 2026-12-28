@@ -628,8 +628,8 @@ jobs:
                   pad.setBackground(shape(0xFF121826, 24));
                   flex(c, pad);
                   setupTouchpad(pad);
-                  row(c, 60, hid("◀", 0x50), key("▲", BG_KEY, v -> scrollStep(3)),
-                      key("▼", BG_KEY, v -> scrollStep(-3)), hid("▶", 0x4F));
+                  row(c, 60, key("◀", BG_KEY, v -> sideStep(0x50)), key("▲", BG_KEY, v -> scrollStep(3)),
+                      key("▼", BG_KEY, v -> scrollStep(-3)), key("▶", BG_KEY, v -> sideStep(0x4F)));
                   row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
                   row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
                   return c;
@@ -643,8 +643,18 @@ jobs:
               /** تمرير أفقي للصف الذي تحت المؤشر */
               private void sideStep(int arrowCode) {
                   if (hidDevice == null || hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
-                  byte pan = (byte) (arrowCode == 0x4F ? 2 : -2);
-                  try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{0, 0, 0, 0, pan}); } catch (SecurityException ignored) {}
+                  // سحب بالماوس: ▶ يسحب الصف لليسار، و◀ لليمين
+                  final byte step = (byte) (arrowCode == 0x4F ? -30 : 30);
+                  exec.execute(() -> {
+                      sendMouse((byte) 1, (byte) 0, (byte) 0, (byte) 0);
+                      sleep(30);
+                      for (int k = 0; k < 8; k++) { sendMouse((byte) 1, step, (byte) 0, (byte) 0); sleep(15); }
+                      sleep(100);
+                      sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) 0);
+                      sleep(20);
+                      // إرجاع المؤشر إلى مكانه
+                      for (int k = 0; k < 8; k++) { sendMouse((byte) 0, (byte) -step, (byte) 0, (byte) 0); sleep(15); }
+                  });
               }
 
               private View keyboardPage() {

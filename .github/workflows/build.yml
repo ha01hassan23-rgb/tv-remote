@@ -472,11 +472,12 @@ jobs:
                   if (hidDevice == null || hostDevice == null) return;
                   try { hidDevice.sendReport(hostDevice, ID_MOUSE, new byte[]{buttons, dx, dy, wheel, 0}); } catch (SecurityException ignored) {}
               }
+              private boolean grab = false;          // وضع إمساك المحتوى
               private void sendMouseMove(float dx, float dy) {
                   int ix = Math.round(dx), iy = Math.round(dy);
                   while (ix != 0 || iy != 0) {
                       int sx = clamp(ix, -127, 127), sy = clamp(iy, -127, 127);
-                      sendMouse((byte)0, (byte)sx, (byte)sy, (byte)0);
+                      sendMouse((byte)(grab ? 1 : 0), (byte)sx, (byte)sy, (byte)0);
                       ix -= sx; iy -= sy;
                   }
               }
@@ -622,7 +623,7 @@ jobs:
               private View mousePage() {
                   android.widget.LinearLayout c = column();
                   TextView pad = new TextView(this);
-                  pad.setText("اسحب لتحريك المؤشر\nالمس للنقر\nضغط مطول ثم وجّه: تمرير");
+                  pad.setText("اسحب لتحريك المؤشر\nالمس للنقر\nضغط مطول ثم اسحب: إمساك المحتوى");
                   pad.setGravity(android.view.Gravity.CENTER);
                   pad.setTextColor(0xFF9AA8C0);
                   pad.setBackground(shape(0xFF121826, 24));
@@ -839,6 +840,9 @@ jobs:
                       holding = true; holdMoved = false; holdDir = 0; holdX = lastX; holdY = lastY;
                       pad.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                       pad.setBackground(shape(0xFF1D3B3A, 24));
+                      // إمساك المحتوى: زر الماوس يبقى مضغوطاً حتى ترفع إصبعك
+                      grab = true;
+                      exec.execute(() -> sendMouse((byte) 1, (byte) 0, (byte) 0, (byte) 0));
                   };
                   pad.setOnTouchListener((v, event) -> {
                       float x = event.getX(), y = event.getY();
@@ -849,7 +853,7 @@ jobs:
                               return true;
                           case MotionEvent.ACTION_MOVE:
                               float dx = x - lastX, dy = y - lastY; lastX = x; lastY = y;
-                              if (holding) { steer(x - holdX, y - holdY); return true; }
+                              if (holding) { sendMouseMove(dx, dy); return true; }
                               if (Math.abs(x - downX) > 15 || Math.abs(y - downY) > 15) ui.removeCallbacks(hold);
                               sendMouseMove(dx, dy);
                               return true;
@@ -861,7 +865,8 @@ jobs:
                               if (holding) {
                                   holding = false; holdDir = 0;
                                   pad.setBackground(shape(0xFF121826, 24));
-                                  if (up && !holdMoved) longClick();
+                                  grab = false;
+                                  exec.execute(() -> sendMouse((byte) 0, (byte) 0, (byte) 0, (byte) 0));
                                   return true;
                               }
                               if (up && Math.abs(x - downX) < 15 && Math.abs(y - downY) < 15

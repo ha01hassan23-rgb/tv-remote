@@ -628,8 +628,8 @@ jobs:
                   pad.setBackground(shape(0xFF121826, 24));
                   flex(c, pad);
                   setupTouchpad(pad);
-                  row(c, 60, key("◀", BG_KEY, v -> sideStep(0x50)), key("▲", BG_KEY, v -> scrollStep(3)),
-                      key("▼", BG_KEY, v -> scrollStep(-3)), key("▶", BG_KEY, v -> sideStep(0x4F)));
+                  row(c, 60, hid("◀", 0x50), key("▲", BG_KEY, v -> scrollStep(3)),
+                      key("▼", BG_KEY, v -> scrollStep(-3)), hid("▶", 0x4F));
                   row(c, 76, key("نقر أيسر", BG_KEY, v -> exec.execute(this::clickLeft)), key("نقر أيمن", BG_KEY, v -> exec.execute(this::clickRight)));
                   row(c, 56, media("رجوع", 0x224), media("الرئيسية", 0x223));
                   return c;

@@ -666,7 +666,7 @@ jobs:
                       }
                   });
                   row(c, 48, key("لصق وإرسال", ACCENT, v -> pasteAndSend()),
-                          key("إعادة إرسال", BG_KEY, v -> sendText(kbBox.getText().toString())));
+                          media("رجوع", 0x224));
                   android.widget.LinearLayout keys = column();
                   c.addView(keys);
                   kbBox.setMinimumHeight(dp(56));

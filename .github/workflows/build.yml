@@ -608,7 +608,7 @@ jobs:
 
               private View remotePage() {
                   android.widget.LinearLayout c = column();
-                  row(c, 64, media("⏻ طاقة", 0x30), youtubeButton(), media("الإعدادات", 0x19F));
+                  row(c, 64, media("⏻ طاقة", 0x30), youtubeButton(), key("الإعدادات", BG_KEY, v -> type(0x08, 0x0C)));
                   flex(c, new View(this));
                   row(c, 72, new View(this), hid("▲", 0x52), new View(this));
                   row(c, 72, hid("◀", 0x50), key("OK", ACCENT, v -> type(0, 0x28)), hid("▶", 0x4F));

@@ -105,6 +105,11 @@ jobs:
             <path android:fillColor="#FFFFFF" android:pathData="M19,9l16,8 -16,8z"/>
           </vector>
           EOF
+          cat > src/main/res/drawable/ic_input.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#EEF2F8" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M8,8V5H21V19H8V16 M2,12H15 M11,8L15,12L11,16"/>
+          </vector>
+          EOF
           cat > src/main/java/com/example/tvremote/MainActivity.java <<'EOF'
           package com.example.tvremote;
 
@@ -578,7 +583,39 @@ jobs:
                   });
               }
 
-              private void setupTabs() {
+                  /** زر مصدر الإدخال: لمسة ترسل الرمز المحفوظ، وضغط مطول لتجربة رمز آخر */
+              private View inputButton() {
+                  android.widget.LinearLayout b = column();
+                  b.setGravity(android.view.Gravity.CENTER);
+                  b.setBackground(shape(BG_KEY, 14));
+                  ImageView iv = new ImageView(this);
+                  iv.setImageResource(resId("drawable", "ic_input"));
+                  b.addView(iv, new android.widget.LinearLayout.LayoutParams(dp(28), dp(28)));
+                  b.setOnClickListener(v -> {
+                      v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                      sendInput(getPreferences(MODE_PRIVATE).getInt("input", 0x89));
+                  });
+                  b.setOnLongClickListener(v -> {
+                      final int[] codes = {0x89, 0x82, 0x88};
+                      String[] names = {"الرمز 1", "الرمز 2", "الرمز 3"};
+                      new android.app.AlertDialog.Builder(this)
+                              .setTitle("جرّب رمز زر المصدر")
+                              .setItems(names, (d, i) -> {
+                                  getPreferences(MODE_PRIVATE).edit().putInt("input", codes[i]).apply();
+                                  sendInput(codes[i]);
+                              })
+                              .show();
+                      return true;
+                  });
+                  return b;
+              }
+
+              private void sendInput(int usage) {
+                  if (hostDevice == null) { setStatus("اتصل بالتلفاز أولاً"); return; }
+                  exec.execute(() -> sendMedia(usage));
+              }
+
+          private void setupTabs() {
                   pages[0] = remotePage();
                   pages[1] = mousePage();
                   pages[2] = keyboardPage();
@@ -615,7 +652,7 @@ jobs:
                   row(c, 72, hid("◀", 0x50), key("OK", ACCENT, v -> type(0, 0x28)), hid("▶", 0x4F));
                   row(c, 72, new View(this), hid("▼", 0x51), new View(this));
                   flex(c, new View(this));
-                  row(c, 60, media("رجوع", 0x224), media("الرئيسية", 0x223));
+                  row(c, 60, media("رجوع", 0x224), inputButton(), media("الرئيسية", 0x223));
                   row(c, 60, media("صوت −", 0xEA), media("صوت +", 0xE9), media("كتم", 0xE2));
                   return c;
               }
